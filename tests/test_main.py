@@ -488,3 +488,35 @@ class TestResendIdentity:
         assert store.get_person_by_email(conn, "bob@example.com") is not None
         assert store.get_person_by_email(conn, "robert@example.com") is None
         conn.close()
+
+
+@pytest.mark.parametrize("url", ["http://localhost:5000", "http://127.0.0.1:5050",
+                                 "http://[::1]/", "http://santa.localhost", ""])
+def test_loopback_base_url_is_refused(url: str) -> None:
+    with pytest.raises(ValueError, match="own machine"):
+        cli.check_public_base_url(url)
+
+
+def test_public_base_url_is_accepted() -> None:
+    cli.check_public_base_url("https://santa.example.com")
+
+
+def test_script_refuses_to_send_with_the_default_base_url(tmp_path: Path) -> None:
+    """An old config without [Web] would email links to http://localhost:5000."""
+    example = (Path(__file__).parent.parent / "config.example.ini").read_text()
+    cfg = tmp_path / "old.ini"
+    cfg.write_text(example.split("[Web]")[0])
+    players = [{"name": p.name, "email": p.email} for p in PLAYERS]
+    inp = tmp_path / "in.json"
+    inp.write_text(json.dumps({"players": players, "incompatibilities": []}))
+    db = tmp_path / "d.db"
+    argv = ["main.py", "-c", str(cfg), "--db", str(db), "--draw-name", "Noel",
+            "--smtp-login", "someone", str(inp)]
+    with patch.object(sys, "argv", argv), patch("getpass.getpass") as ask, \
+            patch("secret_santa.mailer.Mailer") as mailer_cls, \
+            pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(str(Path(cli.__file__)), run_name="__main__")
+    ask.assert_not_called()
+    mailer_cls.assert_not_called()
+    assert "own machine" in str(exit_info.value)
+    assert not db.exists()

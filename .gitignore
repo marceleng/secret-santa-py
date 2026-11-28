@@ -135,6 +135,8 @@ dmypy.json
 /config.ini
 /input.json
 /mails
+# Draw file written by older versions of the CLI (every assignment in clear)
+draw.json
 
 # Web app
 *.db

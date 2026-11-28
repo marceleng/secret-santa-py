@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from getpass import getpass
+from urllib.parse import urlsplit
 
 from optparse import OptionParser
 
@@ -56,6 +57,19 @@ def check_valid_emails(players: set[Player]) -> None:
             bad.append(f"{player.name}: {player.email!r}")
     if bad:
         raise InvalidEmailError("invalid email address for " + "; ".join(bad))
+
+
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", ""}
+
+
+def check_public_base_url(base_url: str) -> None:
+    """Real emails must not send players to their own machine (e.g. a config without [Web])."""
+    host = (urlsplit(base_url).hostname or "").lower()
+    if host in LOOPBACK_HOSTS or host.endswith(".localhost"):
+        raise ValueError(
+            f"[Web] base_url is {base_url or 'empty'!r}: the emails would link to the "
+            "recipient's own machine. Set the public address of the web app in the config "
+            "(use --dry to preview without sending)")
 
 
 def check_players(players: set[Player]) -> None:
@@ -344,6 +358,12 @@ if __name__ == '__main__':
                                     # Optional: only "fst" gifting "snd" is forbidden.
                                     one_way=inc.get("oneWay", False)),
         input_data["incompatibilities"]))
+
+    if not dry:
+        try:
+            check_public_base_url(config.web.base_url)  # before prompting for anything
+        except ValueError as exc:
+            sys.exit(f"Error: {exc}. Nothing was sent.")
 
     if options.resend:
         try:  # before prompting too
