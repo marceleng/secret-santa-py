@@ -135,6 +135,11 @@ dmypy.json
 /config.ini
 /input.json
 /mails
-
-# Saved Secret Santa draw (contains the assignments)
+# Draw file written by older versions of the CLI (every assignment in clear)
 draw.json
+
+# Web app
+*.db
+*.db-wal
+*.db-shm
+tests/e2e/screenshots/

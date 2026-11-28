@@ -23,6 +23,14 @@ class TestMailer(unittest.TestCase):
         self.assertEqual(smtp.send_message.call_count, 3)
         smtp.quit.assert_called_once()
 
+    def test_smtp_timeout_defaults_to_ten_seconds_and_is_configurable(self, smtp_ssl):
+        with Mailer(SETTINGS):
+            pass
+        self.assertEqual(smtp_ssl.call_args.kwargs["timeout"], 10)
+        with Mailer(MailerSettings("h", 465, None, None, timeout=3)):
+            pass
+        self.assertEqual(smtp_ssl.call_args.kwargs["timeout"], 3)
+
     def test_certificate_is_verified(self, smtp_ssl):
         with Mailer(SETTINGS):
             pass
@@ -117,6 +125,37 @@ class TestMailer(unittest.TestCase):
         self.assertEqual(smtp_ssl.call_count, 2)
         first.send_message.assert_called_once()
         second.send_message.assert_called_once()
+
+    def test_display_name_cannot_add_recipients(self, smtp_ssl):
+        with Mailer(SETTINGS) as mailer:
+            mailer.send_email(Contact("Bob, eve@evil.example", "bob@example.com"), SENDER,
+                              "Subject", "Body")
+        send = smtp_ssl.return_value.send_message
+        msg = send.call_args.args[0]
+        self.assertEqual(send.call_args.kwargs,
+                         {"from_addr": "santa@example.com", "to_addrs": ["bob@example.com"]})
+        self.assertEqual([a.addr_spec for a in msg["To"].addresses], ["bob@example.com"])
+        self.assertEqual(len(msg["To"].addresses), 1)
+
+    def test_invalid_recipient_address_is_rejected_before_sending(self, smtp_ssl):
+        for bad in ("bob@example.com, eve@evil.example", "Bob <bob@example.com>", "a b@x.y",
+                    "a@b@c", "nobody", "bob@example.com\nBcc: x@y.z", ""):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    with Mailer(SETTINGS) as mailer:
+                        mailer.send_email(Contact("Bob", bad), SENDER, "Subject", "Body")
+        smtp_ssl.return_value.send_message.assert_not_called()
+
+    def test_retry_after_421_uses_the_same_explicit_envelope(self, smtp_ssl):
+        first, second = unittest.mock.MagicMock(), unittest.mock.MagicMock()
+        smtp_ssl.side_effect = [first, second]
+        first.send_message.side_effect = smtplib.SMTPSenderRefused(421, b"too many", "santa@example.com")
+        with Mailer(SETTINGS) as mailer:
+            mailer.send_email(Contact("Bob, eve@evil.example", "bob@example.com"), SENDER,
+                              "Subject", "Body")
+        envelope = {"from_addr": "santa@example.com", "to_addrs": ["bob@example.com"]}
+        self.assertEqual(first.send_message.call_args.kwargs, envelope)
+        self.assertEqual(second.send_message.call_args.kwargs, envelope)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,11 @@
+{% from "_macros.html" import item_form, tag_body, action_form %}
+<article class="tag tag--own" id="item-{{ item.id }}" tabindex="-1"{% if is_new %} data-new{% endif %}>
+  {{ tag_body(item, 3) }}
+  <div class="tag__actions">
+    <details class="edit"{% if form and form.errors %} open{% endif %}>
+      <summary class="btn btn--text">Modifier<span class="sr-only"> {{ item.title }}</span></summary>
+      {{ item_form("edit-" ~ item.id, url_for("web.edit_item", item_id=item.id), "#item-" ~ item.id, form, item, "Enregistrer") }}
+    </details>
+    {{ action_form(url_for('web.delete_item', item_id=item.id), "#item-" ~ item.id, "Supprimer", "btn--text btn--danger", item.title) }}
+  </div>
+</article>

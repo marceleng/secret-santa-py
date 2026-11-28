@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+{# DOM order = reading and Tab order = mobile visual order; desktop columns are placed by CSS. #}
+<div class="layout">
+  {% set names = page.recipients|map(attribute="name")|list %}
+  <section class="hero" id="hero" data-draw-id="{{ page.draw.id }}" data-person-id="{{ page.me.id }}" aria-labelledby="hero-title">
+    <div class="hero__content">
+      <h1 id="hero-title" class="hero__title"><span class="hero__eyebrow">Tu offres à…</span> <span class="hero__name">{{ names|join_names }}</span></h1>
+      <a class="btn btn--secondary" href="#person-{{ page.recipients[0].id }}">{{ "Voir sa liste" if names|length == 1 else "Voir leurs listes" }}</a>
+    </div>
+    <img class="hero__art" src="{{ url_for('static', filename='img/hero-gift.webp') }}" srcset="{{ url_for('static', filename='img/hero-gift@2x.webp') }} 2x" width="320" height="307" alt="">
+    <span class="hero__ribbon" aria-hidden="true"></span>
+  </section>
+
+  {% include "partials/my_list.html" %}
+
+  <section class="panel panel--others" id="others" aria-labelledby="others-title">
+    <h2 class="panel__title" id="others-title">Les listes des autres</h2>
+    {% for w in page.others %}
+      {% include "partials/person_section.html" %}
+    {% endfor %}
+  </section>
+
+  {% include "partials/my_claims.html" %}
+</div>
+{% endblock %}

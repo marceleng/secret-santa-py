@@ -1,0 +1,7 @@
+Bonjour {{ name }} !
+
+Voici ton lien pour te connecter à Secret Santa. Il est valable {{ minutes }} minutes et ne fonctionne qu'une seule fois :
+
+{{ link }}
+
+Tu n'as pas demandé ce lien ? Tu peux simplement ignorer ce message.

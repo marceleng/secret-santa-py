@@ -1,0 +1,71 @@
+{% macro icon(name) %}
+{% if name == "logout" %}
+<svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>
+{% elif name == "check" %}
+<svg class="icon icon--check" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+{% elif name == "gift" %}
+<svg class="icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/></svg>
+{% endif %}
+{% endmacro %}
+
+{% macro plural(n, one, many) %}{{ n }} {{ one if n < 2 else many }}{% endmacro %}
+
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+
+{% macro count(page, oob=False) %}<span class="count" id="my-count"{% if oob %} hx-swap-oob="true"{% endif %}>{{ page.my_items|length }}</span>{% endmacro %}
+
+{% macro taken(w, oob=False) %}{% set n = w.items|rejectattr("state", "equalto", "free")|list|length %}<span id="taken-{{ w.person.id }}"{% if oob %} hx-swap-oob="true"{% endif %}>{{ plural(n, "déjà prise", "déjà prises") }}</span>{% endmacro %}
+
+{# One labelled input with its inline error. `value` is the current value. #}
+{% macro field(prefix, name, label, value, errors, type="text", required=False, textarea=False, hint=None) %}
+{% set fid = prefix ~ "-" ~ name %}
+{% set err = errors.get(name) %}
+<div class="field{% if err %} field--error{% endif %}">
+  <label for="{{ fid }}">{{ label }}{% if required %} <span class="field__req" aria-hidden="true">*</span>{% endif %}</label>
+  {% if textarea %}
+  <textarea id="{{ fid }}" name="{{ name }}" rows="3" maxlength="{{ NOTE_MAX }}"{% if err %} aria-invalid="true"{% endif %} aria-describedby="{{ fid }}-msg">{{ value }}</textarea>
+  {% else %}
+  <input id="{{ fid }}" name="{{ name }}" type="{{ type }}" value="{{ value }}" maxlength="{{ URL_MAX if name == 'url' else TITLE_MAX }}"{% if required %} required{% endif %}{% if name == "url" %} inputmode="url" autocapitalize="off" placeholder="https://…"{% endif %}{% if err %} aria-invalid="true"{% endif %} aria-describedby="{{ fid }}-msg">
+  {% endif %}
+  <p class="field__msg{% if err %} field__msg--error{% endif %}" id="{{ fid }}-msg">{% if err %}{{ err }}{% elif hint %}{{ hint }}{% endif %}</p>
+</div>
+{% endmacro %}
+
+{% macro item_form(prefix, action, target, form, item, submit) %}
+{% set vals = form.values if form else {} %}
+{% set errs = form.errors if form else {} %}
+<form class="item-form" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="{{ target }}" hx-swap="outerHTML" novalidate>
+  {{ csrf() }}
+  {{ field(prefix, "title", "Titre", vals.get("title", item.title if item else ""), errs, required=True) }}
+  {{ field(prefix, "url", "Lien", vals.get("url", (item.url or "") if item else ""), errs, type="url") }}
+  {{ field(prefix, "note", "Note", vals.get("note", (item.note or "") if item else ""), errs, textarea=True) }}
+  <button class="btn btn--primary" type="submit">{{ submit }}</button>
+</form>
+{% endmacro %}
+
+{# Shared body of a gift tag (mine and others'): hole, title, note, link. `level` is the heading level. #}
+{% macro tag_body(item, level) %}
+<span class="tag__hole" aria-hidden="true"></span>
+<div class="tag__body">
+  <h{{ level }} class="tag__title">{{ item.title }}</h{{ level }}>
+  {% if item.note %}<p class="tag__note">{{ item.note }}</p>{% endif %}
+  {% set link = item.url|safe_url %}
+  {% if link %}<a class="tag__link" href="{{ link }}" target="_blank" rel="noopener noreferrer nofollow">Voir le lien ↗<span class="sr-only"> pour {{ item.title }}</span></a>{% endif %}
+</div>
+{% endmacro %}
+
+{# A one-button POST form that works without JS and is progressively enhanced by htmx. #}
+{% macro action_form(url, target, label, css, sr="") %}
+<form method="post" action="{{ url }}" hx-post="{{ url }}" hx-target="{{ target }}" hx-swap="outerHTML">
+  {{ csrf() }}
+  <button class="btn {{ css }}" type="submit">{{ label }}{% if sr %}<span class="sr-only"> {{ sr }}</span>{% endif %}</button>
+</form>
+{% endmacro %}
+
+{# "« Titre » supprimé · Annuler": the owner's undo, carrying no claim information. #}
+{% macro tombstone(item) %}
+<div class="tag tag--deleted" id="item-{{ item.id }}" tabindex="-1">
+  <p class="tag__deleted-text">« {{ item.title }} » supprimé<span aria-hidden="true"> ·</span></p>
+  {{ action_form(url_for('web.restore_item', item_id=item.id), "#item-" ~ item.id, "Annuler", "btn--text", "la suppression de " ~ item.title) }}
+</div>
+{% endmacro %}
