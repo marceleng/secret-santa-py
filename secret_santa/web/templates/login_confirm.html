@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block body_class %}page-center{% endblock %}
+{% block content %}
+<section class="card card--center">
+  <img class="card__art" src="{{ url_for('static', filename='img/hero-gift.webp') }}" srcset="{{ url_for('static', filename='img/hero-gift@2x.webp') }} 2x" width="160" height="154" alt="">
+  <h1 class="display">Bonjour !</h1>
+  <p class="lead">Connexion en tant que <strong class="nowrap">{{ person.name }}</strong>.</p>
+  <form class="stack" method="post" action="{{ url_for('web.login_redeem', token=token) }}">
+    {{ csrf() }}
+    <label class="check">
+      <input type="checkbox" name="shared" value="1">
+      <span>Ordinateur partagé : ne pas rester connecté·e</span>
+    </label>
+    <button class="btn btn--primary btn--large btn--block" type="submit">Me connecter</button>
+  </form>
+</section>
+{% endblock %}

@@ -1,0 +1,3 @@
+{% from "_macros.html" import count %}
+{% with form = none, is_new = false %}{% include "partials/item_mine.html" %}{% endwith %}
+{{ count(page, oob=True) }}

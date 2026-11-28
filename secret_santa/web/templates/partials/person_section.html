@@ -1,0 +1,17 @@
+{% from "_macros.html" import plural, taken %}
+<details class="person{% if w.is_my_recipient %} person--recipient{% endif %}" id="person-{{ w.person.id }}"{% if w.is_my_recipient %} open{% endif %}>
+  <summary class="person__summary">
+    <span class="person__name">{{ w.person.name }}</span>
+    {% if w.is_my_recipient %}<span class="badge">Ta personne</span>{% endif %}
+    <span class="person__meta">{% if w.items %}{{ plural(w.items|length, "idée", "idées") }} · {{ taken(w) }}{% else %}Aucune idée pour l'instant{% endif %}</span>
+  </summary>
+  <div class="person__body">
+    {% if w.items %}
+    <div class="tag-list">
+      {% for view in w.items %}{% include "partials/item_other.html" %}{% endfor %}
+    </div>
+    {% else %}
+    <p class="muted">Pas encore d'idées. Tu peux lui demander discrètement…</p>
+    {% endif %}
+  </div>
+</details>

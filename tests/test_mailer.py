@@ -23,6 +23,14 @@ class TestMailer(unittest.TestCase):
         self.assertEqual(smtp.send_message.call_count, 3)
         smtp.quit.assert_called_once()
 
+    def test_smtp_timeout_defaults_to_ten_seconds_and_is_configurable(self, smtp_ssl):
+        with Mailer(SETTINGS):
+            pass
+        self.assertEqual(smtp_ssl.call_args.kwargs["timeout"], 10)
+        with Mailer(MailerSettings("h", 465, None, None, timeout=3)):
+            pass
+        self.assertEqual(smtp_ssl.call_args.kwargs["timeout"], 3)
+
     def test_certificate_is_verified(self, smtp_ssl):
         with Mailer(SETTINGS):
             pass

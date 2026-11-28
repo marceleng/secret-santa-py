@@ -1,0 +1,20 @@
+{% from "_macros.html" import action_form %}
+<section class="panel panel--claims" id="my-claims" tabindex="-1" aria-labelledby="claims-title"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <h2 class="panel__title" id="claims-title">Mes réservations</h2>
+  {% if page.my_claims %}
+  <ul class="claims">
+    {% for c in page.my_claims %}
+    <li class="claim{% if c.removed %} claim--removed{% endif %}">
+      {% if c.removed %}
+      <p><span class="claim__title">{{ c.item.title }}</span> <span class="muted">Retiré par {{ c.owner_name }} après ta réservation</span></p>
+      {{ action_form(url_for('web.unclaim_item', item_id=c.item.id), "#my-claims", "Retirer de mes réservations", "btn--text") }}
+      {% else %}
+      <p><strong class="claim__owner">{{ c.owner_name }}</strong> · <span class="claim__title">{{ c.item.title }}</span></p>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">Rien de réservé pour l'instant.</p>
+  {% endif %}
+</section>

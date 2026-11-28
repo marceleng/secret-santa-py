@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block body_class %}page-center{% endblock %}
+{% block content %}
+<section class="card card--center">
+  <img class="card__art" src="{{ url_for('static', filename='img/not-found.webp') }}" srcset="{{ url_for('static', filename='img/not-found@2x.webp') }} 2x" width="160" height="160" alt="">
+  {% if code == 404 %}
+  <h1 class="display">Introuvable</h1>
+  <p class="lead">Cette page n'existe pas, ou elle n'est pas pour toi.</p>
+  {% elif code == 400 %}
+  <h1 class="display">Requête invalide</h1>
+  <p class="lead">Quelque chose s'est mal passé. Recharge la page et réessaie.</p>
+  {% elif code == 405 %}
+  <h1 class="display">Action impossible</h1>
+  <p class="lead">Cette page ne s'utilise pas comme ça. Reviens à l'accueil.</p>
+  {% elif code < 500 %}
+  <h1 class="display">Demande refusée</h1>
+  <p class="lead">Cette demande n'a pas pu aboutir. Reviens à l'accueil et réessaie.</p>
+  {% else %}
+  <h1 class="display">Oups…</h1>
+  <p class="lead">Un lutin a trébuché. Réessaie dans un instant.</p>
+  {% endif %}
+  <a class="btn btn--primary" href="{{ url_for('web.home') if g.user else url_for('web.login') }}">{{ "Retour à mes tirages" if g.user else "Retour à la connexion" }}</a>
+</section>
+{% endblock %}

@@ -1,0 +1,12 @@
+{% from "_macros.html" import item_form, action_form %}
+{# An edit form whose item was deleted in another tab: the typed text stays, nothing reloads. #}
+<article class="tag tag--own" id="item-{{ item_id }}" tabindex="-1">
+  <span class="tag__hole" aria-hidden="true"></span>
+  <div class="tag__body">
+    <p class="field__msg field__msg--error" role="alert">Cet élément a été supprimé entre-temps.</p>
+    {% if can_undo %}
+    {{ action_form(url_for('web.restore_item', item_id=item_id), "#item-" ~ item_id, "Annuler la suppression", "btn--text") }}
+    {% endif %}
+    {{ item_form("edit-" ~ item_id, url_for("web.edit_item", item_id=item_id), "#item-" ~ item_id, form, none, "Enregistrer") }}
+  </div>
+</article>

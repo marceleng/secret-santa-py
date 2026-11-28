@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block body_class %}page-center{% endblock %}
+{% block content %}
+<section class="card card--center">
+  <img class="card__art" src="{{ url_for('static', filename='img/not-found.webp') }}" srcset="{{ url_for('static', filename='img/not-found@2x.webp') }} 2x" width="140" height="140" alt="">
+  <h1 class="display">Ce lien n'est plus valable</h1>
+  <p class="lead">Il a expiré ou il a déjà servi. Pas de souci, on t'en envoie un nouveau.</p>
+  <form class="stack" method="post" action="{{ url_for('web.request_link') }}">
+    {{ csrf() }}
+    <div class="field">
+      <label for="again-email">Ton adresse email</label>
+      <input id="again-email" name="email" type="email" autocomplete="email" inputmode="email" required>
+    </div>
+    <button class="btn btn--primary btn--block" type="submit">Recevoir un nouveau lien</button>
+  </form>
+</section>
+{% endblock %}

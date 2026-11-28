@@ -136,5 +136,8 @@ dmypy.json
 /input.json
 /mails
 
-# Saved Secret Santa draw (contains the assignments)
-draw.json
+# Web app
+*.db
+*.db-wal
+*.db-shm
+tests/e2e/screenshots/

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block body_class %}page-center{% endblock %}
+{% block content %}
+<section class="card card--center">
+  <img class="card__art" src="{{ url_for('static', filename='img/hero-gift.webp') }}" srcset="{{ url_for('static', filename='img/hero-gift@2x.webp') }} 2x" width="160" height="154" alt="">
+  <h1 class="display">Lien envoyé</h1>
+  {% if email %}<p class="lead">Si <strong class="nowrap">{{ email }}</strong> participe à un tirage, un lien de connexion est en route.</p>{% else %}<p class="lead">Si ton adresse participe à un tirage, un lien de connexion est en route.</p>{% endif %}
+  <p class="muted">Il est valable {{ minutes }} minutes et ne marche qu'une fois.</p>
+  <p class="muted">Rien reçu ? Vérifie tes spams ; tu pourras redemander un lien dans une minute.</p>
+  <form class="stack" method="post" action="{{ url_for('web.request_link') }}">
+    {{ csrf() }}
+    <input type="hidden" name="email" value="{{ email }}">
+    <button class="btn btn--outline btn--block" type="submit">Renvoyer</button>
+  </form>
+  <p><a class="link" href="{{ url_for('web.login') }}">Changer d'adresse</a></p>
+</section>
+{% endblock %}

@@ -1,7 +1,51 @@
 [project]
 name = "secret-santa-py"
 version = "0.1.0"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
     "configobj>=5.0.9",
+    "flask",
+    "gunicorn",
 ]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+    "mypy",
+    "pytest-playwright>=0.10.0",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+# Legacy code is only held to the new modules' standard where it is cheap to do so.
+[tool.ruff.lint.per-file-ignores]
+"main.py" = ["E501", "UP", "SIM", "B", "I001"]
+"secret_santa/mailer.py" = ["E501", "UP", "SIM", "B", "I001"]
+"secret_santa/secret_santa/*" = ["E501", "UP", "SIM", "B", "I001", "F401"]
+"secret_santa/flow_graph/*" = ["E501", "UP", "SIM", "B", "I001", "F401"]
+"tests/test_flow_graph.py" = ["E501", "UP", "SIM", "B", "I001", "F401"]
+"tests/test_gift_graph.py" = ["E501", "UP", "SIM", "B", "I001", "F401"]
+"tests/test_mailer.py" = ["E501", "UP", "SIM", "B", "I001", "F401"]
+
+[tool.mypy]
+python_version = "3.10"
+files = [
+    "secret_santa/config.py",
+    "secret_santa/store.py",
+    "secret_santa/wishlist.py",
+    "secret_santa/auth.py",
+    "secret_santa/emails.py",
+    "secret_santa/web",
+]
+strict = true
+ignore_missing_imports = true
+follow_imports = "silent"
+
+[tool.pytest.ini_options]
+markers = ["e2e: browser tests driven by Playwright (need `playwright install chromium`)"]
+# Browser tests are slow: run them explicitly with `uv run pytest -m e2e`.
+addopts = "-m 'not e2e'"

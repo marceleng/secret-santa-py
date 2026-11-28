@@ -1,138 +1,324 @@
-import errno
+from __future__ import annotations
+
 import io
 import json
-import os
+import runpy
 import smtplib
-import tempfile
-import unittest
+import sys
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import main
+import pytest
+
+import main as cli
+from secret_santa import store
 from secret_santa.mailer import Contact, MailerSettings
 from secret_santa.secret_santa.player import Player
 
-SETTINGS = MailerSettings("smtp.example.com", 465, None, None)
+PLAYERS = {Player(n, f"{n.lower()}@example.com") for n in ("Alice", "Bob", "Carol", "Dave")}
+SETTINGS = MailerSettings("smtp.example.com", 465, "login", "pw")
 SENDER = Contact("Santa", "santa@example.com")
+BODY = "{santa} -> {recipient} at {url}"
+
+
+def run(db: Path, name: str | None, dry: bool = False) -> None:
+    cli.main(PLAYERS, set(), 1, SETTINGS, "Subject", BODY, SENDER, dry,
+             base_url="https://santa.example.com", db_path=str(db), draw_name=name)
+
+
+def test_saves_draw_then_sends_with_url(tmp_path: Path) -> None:
+    db = tmp_path / "d.db"
+    with patch("main.Mailer") as mailer_cls:
+        run(db, "Noel")
+    send = mailer_cls.return_value.__enter__.return_value.send_email
+    assert send.call_count == 4
+    assert all("https://santa.example.com" in c.args[3] for c in send.call_args_list)
+    conn = store.connect(str(db))
+    assert conn.execute("SELECT COUNT(*) FROM assignment").fetchone()[0] == 4
+
+
+def test_duplicate_draw_sends_nothing(tmp_path: Path) -> None:
+    db = tmp_path / "d.db"
+    with patch("main.Mailer"):
+        run(db, "Noel")
+    with patch("main.Mailer") as mailer_cls, pytest.raises(store.DuplicateDrawError):
+        run(db, "Noel")
+    mailer_cls.return_value.__enter__.return_value.send_email.assert_not_called()
+
+
+def draws(db: Path) -> int:
+    if not db.exists():
+        return 0
+    conn = store.connect(str(db))
+    try:
+        return int(conn.execute("SELECT COUNT(*) FROM draw").fetchone()[0])
+    finally:
+        conn.close()
+
+
+def test_smtp_login_failure_saves_no_draw(tmp_path: Path) -> None:
+    db = tmp_path / "d.db"
+    with patch("main.Mailer") as mailer_cls:
+        mailer_cls.return_value.__enter__.side_effect = smtplib.SMTPAuthenticationError(
+            535, b"bad credentials"
+        )
+        with pytest.raises(smtplib.SMTPAuthenticationError):
+            run(db, "Noel")
+    assert draws(db) == 0
+
+
+def test_template_failure_saves_no_draw_and_opens_no_connection(tmp_path: Path) -> None:
+    db = tmp_path / "d.db"
+    with patch("main.Mailer") as mailer_cls, pytest.raises(KeyError):
+        cli.main(PLAYERS, set(), 1, SETTINGS, "Subject", "{santa} {nonexistent}", SENDER, False,
+                 base_url="https://santa.example.com", db_path=str(db), draw_name="Noel")
+    mailer_cls.assert_not_called()
+    assert draws(db) == 0
+
+
+def test_draw_is_saved_after_login_and_before_the_first_email(tmp_path: Path) -> None:
+    db = tmp_path / "d.db"
+    events: list[str] = []
+    with patch("main.Mailer") as mailer_cls:
+        mailer_cls.return_value.__enter__.side_effect = lambda: (
+            events.append("login"), mailer_cls.return_value)[1]
+        mailer_cls.return_value.send_email.side_effect = lambda *a, **k: events.append(
+            f"send:{draws(db)}")
+        run(db, "Noel")
+    assert events[0] == "login" and events[1:] == ["send:1"] * 4
+
+
+def test_duplicate_emails_rejected_case_insensitively_before_anything(tmp_path: Path) -> None:
+    db = tmp_path / "d.db"
+    players = {Player("Alice", "alice@example.com"), Player("Alicia", "ALICE@example.com"),
+               Player("Bob", "bob@example.com")}
+    with patch("main.Mailer") as mailer_cls, pytest.raises(cli.DuplicateEmailError, match="share"):
+        cli.main(players, set(), 1, SETTINGS, "Subject", BODY, SENDER, False,
+                 base_url="u", db_path=str(db), draw_name="Noel")
+    mailer_cls.assert_not_called()
+    assert not db.exists()
+
+
+def test_recipients_are_joined_with_french_et(capsys: pytest.CaptureFixture[str]) -> None:
+    five = PLAYERS | {Player("Erin", "erin@example.com")}
+    cli.main(five, set(), 2, SETTINGS, "Subject", "{recipient}", SENDER, True)
+    out = capsys.readouterr().out
+    assert " et " in out and " and " not in out
+
+
+def test_sends_the_rendered_subject(tmp_path: Path) -> None:
+    with patch("main.Mailer") as mailer_cls:
+        run(tmp_path / "d.db", "Noel")
+    send = mailer_cls.return_value.__enter__.return_value.send_email
+    assert {c.args[2] for c in send.call_args_list} == {"Subject"}
+
+
+def test_dry_run_writes_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    db = tmp_path / "d.db"
+    with patch("main.Mailer") as mailer_cls:
+        run(db, None, dry=True)
+    mailer_cls.assert_not_called()
+    assert not db.exists()
+    assert "https://santa.example.com" in capsys.readouterr().out
+
+
+def test_existing_draw_name_is_refused_before_any_smtp_work(tmp_path: Path) -> None:
+    db = tmp_path / "d.db"
+    with patch("main.Mailer"):
+        run(db, "Noel")
+    with patch("main.Mailer") as mailer_cls, pytest.raises(store.DuplicateDrawError):
+        run(db, "Noel")
+    mailer_cls.assert_not_called()  # not even a connection attempt
+    assert draws(db) == 1
+
+
+def test_script_does_not_prompt_for_the_password_when_the_name_is_taken(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "d.db"
+    with patch("main.Mailer"):
+        run(db, "Noel")
+    players = [{"name": p.name, "email": p.email} for p in PLAYERS]
+    inp = tmp_path / "in.json"
+    inp.write_text(json.dumps({"players": players, "incompatibilities": []}))
+    cfg = Path(__file__).parent.parent / "config.example.ini"
+    argv = ["main.py", "-c", str(cfg), "--db", str(db), "--draw-name", "Noel",
+            "--smtp-login", "someone", str(inp)]
+    with patch.object(sys, "argv", argv), patch("getpass.getpass") as ask, \
+            patch("secret_santa.mailer.Mailer") as mailer_cls, \
+            pytest.raises(SystemExit) as exit_info:
+        runpy.run_path(str(Path(cli.__file__)), run_name="__main__")
+    ask.assert_not_called()
+    mailer_cls.assert_not_called()
+    assert "already exists" in str(exit_info.value)
+
+
 RERUN = ["python", "main.py", "--resend"]
 
 
-def players(*names):
-    return [Player(name=n, email=f"{n.lower()}@example.com") for n in names]
+def names(*ns: str) -> set[Player]:
+    return {Player(n, f"{n.lower()}@example.com") for n in ns}
 
 
-class TestSaveDraw(unittest.TestCase):
+class TestSendingFailures:
+    """Partial failures while sending: the draw is already saved, so it can be resent."""
 
-    def setUp(self):
-        self.dir = tempfile.TemporaryDirectory()
-        self.path = os.path.join(self.dir.name, "draw.json")
-        a, b = players("A", "B")
-        self.assignments = {a: {b}, b: {a}}
-
-    def tearDown(self):
-        self.dir.cleanup()
-
-    def test_writes_draw_and_leaves_no_temp_file(self):
-        main.save_draw(self.path, self.assignments)
-        with open(self.path) as f:
-            self.assertEqual(json.load(f), {"assignments": {"A": ["B"], "B": ["A"]}})
-        self.assertEqual(os.listdir(self.dir.name), ["draw.json"])
-
-    def test_refuses_to_overwrite(self):
-        with open(self.path, "w") as f:
-            f.write("existing")
-        with self.assertRaises(FileExistsError):
-            main.save_draw(self.path, self.assignments)
-        with open(self.path) as f:
-            self.assertEqual(f.read(), "existing")
-        self.assertEqual(os.listdir(self.dir.name), ["draw.json"])
-
-    def test_failed_write_leaves_nothing(self):
-        with patch("main.os.fsync", side_effect=OSError("disk full")):
-            with self.assertRaises(OSError):
-                main.save_draw(self.path, self.assignments)
-        self.assertEqual(os.listdir(self.dir.name), [])
-
-    def test_falls_back_without_hard_links(self):
-        with patch("main.os.link", side_effect=OSError(errno.EPERM, "no hard links")):
-            main.save_draw(self.path, self.assignments)
-            with self.assertRaises(FileExistsError):
-                main.save_draw(self.path, self.assignments)
-        with open(self.path) as f:
-            self.assertEqual(json.load(f), {"assignments": {"A": ["B"], "B": ["A"]}})
-        self.assertEqual(os.listdir(self.dir.name), ["draw.json"])
-        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
-
-    def test_failed_fallback_write_leaves_nothing(self):
-        with patch("main.os.link", side_effect=OSError(errno.ENOTSUP, "no hard links")), \
-                patch("main.os.fsync", side_effect=[None, OSError("disk full")]):
-            with self.assertRaises(OSError):
-                main.save_draw(self.path, self.assignments)
-        self.assertEqual(os.listdir(self.dir.name), [])
-
-
-@patch("main.Mailer")
-class TestMainSending(unittest.TestCase):
-
-    def setUp(self):
-        a, b, c = players("A", "B", "Jean \"JJ\" Dupont")
-        self.assignments = {a: {b}, b: {c}, c: {a}}
-
-    def run_main(self, mailer_cls, side_effect):
+    def run_main(
+        self, tmp_path: Path, side_effect: object
+    ) -> tuple[str, BaseException | None, MagicMock]:
+        players = names("A", "B", 'Jean "JJ" Dupont')
         mailer = MagicMock()
         mailer.send_email.side_effect = side_effect
-        mailer_cls.return_value.__enter__.return_value = mailer
         out = io.StringIO()
-        with redirect_stdout(out):
+        with patch("main.Mailer") as mailer_cls, redirect_stdout(out):
+            mailer_cls.return_value.__enter__.return_value = mailer
             try:
-                main.main(self.assignments, SETTINGS, "Subject", "{santa} -> {recipient}",
-                          SENDER, dry=False, rerun_command=RERUN)
+                cli.main(players, set(), 1, SETTINGS, "Subject", "{santa} -> {recipient}", SENDER,
+                         False, db_path=str(tmp_path / "d.db"), draw_name="Noel",
+                         rerun_command=RERUN)
             except BaseException as e:
                 return out.getvalue(), e, mailer
         return out.getvalue(), None, mailer
 
-    def test_refused_address_does_not_stop_the_others(self, mailer_cls):
-        refused = smtplib.SMTPRecipientsRefused({"a@example.com": (550, b"no such user")})
-        out, exc, mailer = self.run_main(mailer_cls, [refused, None, None])
-        self.assertEqual(mailer.send_email.call_count, 3)
-        self.assertIsInstance(exc, SystemExit)
-        self.assertEqual(exc.code, 1)
-        self.assertIn("python main.py --resend --only A", out)
-        self.assertNotIn("--only B", out)
+    def test_refused_address_does_not_stop_the_others(self, tmp_path: Path) -> None:
+        refused = smtplib.SMTPRecipientsRefused({"x@example.com": (550, b"no such user")})
+        out, exc, mailer = self.run_main(tmp_path, [refused, None, None])
+        assert mailer.send_email.call_count == 3
+        assert isinstance(exc, SystemExit) and exc.code == 1
+        assert "Address refused for" in out
+        assert "python main.py --resend --only " in out
+        assert out.count("--only") == 1
 
-    def test_temporary_refusal_is_not_reported_as_a_bad_address(self, mailer_cls):
-        busy = smtplib.SMTPRecipientsRefused({"a@example.com": (421, b"try again later")})
-        out, exc, mailer = self.run_main(mailer_cls, [busy, None, None])
-        self.assertIs(exc, busy)
-        self.assertEqual(mailer.send_email.call_count, 1)
-        self.assertNotIn("Address", out)
-        self.assertNotIn("interrupted", out)
-        self.assertIn("--only A --only B", out)
+    def test_temporary_refusal_stops_and_is_not_a_bad_address(self, tmp_path: Path) -> None:
+        busy = smtplib.SMTPRecipientsRefused({"x@example.com": (421, b"try again later")})
+        out, exc, mailer = self.run_main(tmp_path, [busy, None, None])
+        assert exc is busy
+        assert mailer.send_email.call_count == 1
+        assert "Address" not in out and "interrupted" not in out
+        assert out.count("--only") == 3
+        assert draws(tmp_path / "d.db") == 1
 
-    def test_interrupt_reports_and_flags_in_flight(self, mailer_cls):
-        out, exc, _ = self.run_main(mailer_cls, [None, KeyboardInterrupt()])
-        self.assertIsInstance(exc, KeyboardInterrupt)
-        self.assertIn("Already sent: A.", out)
-        self.assertIn("Sending to B was interrupted", out)
-        self.assertIn("--only B --only 'Jean \"JJ\" Dupont'", out)
+    def test_interrupt_reports_and_flags_in_flight(self, tmp_path: Path) -> None:
+        out, exc, _ = self.run_main(tmp_path, [None, KeyboardInterrupt()])
+        assert isinstance(exc, KeyboardInterrupt)
+        assert "Sending to" in out and "was interrupted" in out
+        assert out.count("Sent to") == 1
+        assert out.count("--only") == 2
 
-    def test_no_rerun_command_when_everything_was_sent(self, mailer_cls):
-        out, exc, _ = self.run_main(mailer_cls, [None, None, None])
-        self.assertIsNone(exc)
-        self.assertNotIn("--resend", out)
+    def test_no_rerun_command_when_everything_was_sent(self, tmp_path: Path) -> None:
+        out, exc, _ = self.run_main(tmp_path, [None, None, None])
+        assert exc is None
+        assert "--resend" not in out
+
+    def test_login_failure_prints_no_resend_command(self, tmp_path: Path) -> None:
+        out = io.StringIO()
+        with patch("main.Mailer") as mailer_cls, redirect_stdout(out), \
+                pytest.raises(smtplib.SMTPAuthenticationError):
+            mailer_cls.return_value.__enter__.side_effect = smtplib.SMTPAuthenticationError(
+                535, b"bad credentials")
+            cli.main(PLAYERS, set(), 1, SETTINGS, "Subject", BODY, SENDER, False,
+                     db_path=str(tmp_path / "d.db"), draw_name="Noel", rerun_command=RERUN)
+        assert "--resend" not in out.getvalue()
+        assert draws(tmp_path / "d.db") == 0
 
 
-class TestLoadDraw(unittest.TestCase):
+class TestResend:
+    def draw(self, db: Path) -> dict[str, str]:
+        """Run a real draw; returns what each santa was told."""
+        with patch("main.Mailer") as mailer_cls:
+            run(db, "Noel")
+        send = mailer_cls.return_value.__enter__.return_value.send_email
+        return {c.args[0].name: c.args[3] for c in send.call_args_list}
 
-    def test_load_rejects_non_draw_file(self):
-        for content in ("Romain Luca\n", "[]", '{"other": 1}', '{"assignments": {"A": 1}}'):
-            with self.subTest(content=content):
-                with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-                    f.write(content)
-                self.addCleanup(os.unlink, f.name)
-                with self.assertRaisesRegex(ValueError, "not a draw file"):
-                    main.load_draw(f.name, {p.name: p for p in players("A")})
+    def resend(self, db: Path, name: str | None = "Noel", only: set[str] | None = None,
+               players: set[Player] = PLAYERS) -> dict[str, str]:
+        with patch("main.Mailer") as mailer_cls:
+            cli.main(players, set(), 1, SETTINGS, "Subject", BODY, SENDER, False,
+                     base_url="https://santa.example.com", db_path=str(db), draw_name=name,
+                     resend=True, only=only)
+        send = mailer_cls.return_value.__enter__.return_value.send_email
+        return {c.args[0].name: c.args[3] for c in send.call_args_list}
+
+    def test_resends_the_saved_draw_without_drawing_or_saving_again(self, tmp_path: Path) -> None:
+        db = tmp_path / "d.db"
+        first = self.draw(db)
+        assert self.resend(db) == first
+        assert draws(db) == 1
+
+    def test_only_restricts_the_players(self, tmp_path: Path) -> None:
+        db = tmp_path / "d.db"
+        first = self.draw(db)
+        assert self.resend(db, only={"Bob", "Dave"}) == {k: first[k] for k in ("Bob", "Dave")}
+
+    def test_only_unknown_player(self, tmp_path: Path) -> None:
+        db = tmp_path / "d.db"
+        self.draw(db)
+        with pytest.raises(ValueError, match="Zed"):
+            self.resend(db, only={"Zed"})
+
+    def test_unknown_draw(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="no draw named 'Nope'"):
+            self.resend(tmp_path / "d.db", name="Nope")
+
+    def test_draw_naming_players_missing_from_the_input(self, tmp_path: Path) -> None:
+        db = tmp_path / "d.db"
+        self.draw(db)
+        with pytest.raises(ValueError, match="missing from the input file"):
+            self.resend(db, players={p for p in PLAYERS if p.name != "Dave"})
+
+    def test_resend_uses_the_emails_of_the_input_file(self, tmp_path: Path) -> None:
+        db = tmp_path / "d.db"
+        self.draw(db)
+        fixed = {Player(p.name, "new@example.com" if p.name == "Bob" else p.email)
+                 for p in PLAYERS}
+        with patch("main.Mailer") as mailer_cls:
+            cli.main(fixed, set(), 1, SETTINGS, "Subject", BODY, SENDER, False,
+                     base_url="u", db_path=str(db), draw_name="Noel", resend=True, only={"Bob"})
+        send = mailer_cls.return_value.__enter__.return_value.send_email
+        assert send.call_args.args[0] == Contact("Bob", "new@example.com")
+
+    def test_resend_login_failure_sends_nothing(self, tmp_path: Path) -> None:
+        db = tmp_path / "d.db"
+        self.draw(db)
+        with patch("main.Mailer") as mailer_cls, pytest.raises(smtplib.SMTPAuthenticationError):
+            mailer_cls.return_value.__enter__.side_effect = smtplib.SMTPAuthenticationError(
+                535, b"bad")
+            cli.main(PLAYERS, set(), 1, SETTINGS, "Subject", BODY, SENDER, False, db_path=str(db),
+                     draw_name="Noel", resend=True)
+
+    def test_only_requires_resend(self, tmp_path: Path) -> None:
+        with pytest.raises(ValueError, match="resend"):
+            cli.main(PLAYERS, set(), 1, SETTINGS, "Subject", BODY, SENDER, False,
+                     db_path=str(tmp_path / "d.db"), draw_name="Noel", only={"Alice"})
 
 
-if __name__ == '__main__':
-    unittest.main()
+def test_script_prints_the_exact_resend_command_with_draw_name_and_db(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db = tmp_path / "d.db"
+    players = [{"name": p.name, "email": p.email} for p in PLAYERS]
+    inp = tmp_path / "in.json"
+    inp.write_text(json.dumps({"players": players, "incompatibilities": []}))
+    cfg = Path(__file__).parent.parent / "config.example.ini"
+    argv = ["main.py", "-c", str(cfg), "--db", str(db), "--draw-name", "Noel",
+            "--smtp-login", "someone", str(inp)]
+    boom = smtplib.SMTPServerDisconnected("gone")
+    # Real run through the script, with the SMTP connection faked.
+    with patch.object(sys, "argv", argv), patch("getpass.getpass", return_value="pw"), \
+            patch("secret_santa.mailer.smtplib.SMTP_SSL") as smtp_ssl, \
+            pytest.raises(smtplib.SMTPServerDisconnected):
+        smtp_ssl.return_value.send_message.side_effect = boom
+        runpy.run_path(str(Path(cli.__file__)), run_name="__main__")
+    out = capsys.readouterr().out
+    assert f"--db {db} --draw-name Noel --smtp-login someone {inp} --resend --only " in out
+    assert draws(db) == 1
+
+
+def test_report_quotes_names_in_the_resend_command(capsys: pytest.CaptureFixture[str]) -> None:
+    messages = [(Contact(n, "x@example.com"), cli.emails.RenderedEmail("s", "t", "h"))
+                for n in ("A", 'Jean "JJ" Dupont')]
+    cli.report_unsent(messages, ["A"], [], None, RERUN)
+    out = capsys.readouterr().out
+    assert "Already sent: A." in out
+    assert "python main.py --resend --only 'Jean \"JJ\" Dupont'" in out

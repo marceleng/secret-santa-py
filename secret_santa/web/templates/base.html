@@ -1,0 +1,55 @@
+{% from "_macros.html" import icon, csrf %}
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#FBF7EF" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0F1F17" media="(prefers-color-scheme: dark)">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"attributesToSettle":["class","width","height"]}'>
+  <title>{{ title }} · Secret Santa</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="preload" href="{{ url_for('static', filename='vendor/fraunces-latin-wght-normal.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  {% block head %}{% endblock %}
+  <script src="{{ url_for('static', filename='vendor/htmx-2.0.4.min.js') }}" defer></script>
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body class="{% block body_class %}{% endblock %}">
+  <a class="skip-link" href="#main">Aller au contenu</a>
+  <header class="site-header">
+    <div class="site-header__inner">
+      <a class="wordmark" href="{{ url_for('web.home') if g.user else url_for('web.login') }}">Secret Santa</a>
+      {% if g.user and page is defined %}<span class="site-header__draw">{{ page.draw.name }}</span>{% endif %}
+      {% if g.user %}
+      <form class="logout" method="post" action="{{ url_for('web.logout') }}">
+        {{ csrf() }}
+        <button class="btn btn--outline btn--small logout__btn" type="submit">
+          {{ icon("logout") }}
+          <span class="logout__label">Se déconnecter</span>
+          <span class="logout__short">Quitter<span class="sr-only"> (se déconnecter)</span></span>
+        </button>
+      </form>
+      {% endif %}
+    </div>
+  </header>
+  {% with messages = get_flashed_messages(with_categories=true) %}
+  {% if messages %}
+  <div class="flashes" role="status">
+    {% for category, message in messages %}
+    <div class="flash flash--{{ category }}"><p>{{ message }}</p></div>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% endwith %}
+  <main id="main" tabindex="-1">
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site-footer">
+    <img class="sprig" src="{{ url_for('static', filename='img/sprig.webp') }}" srcset="{{ url_for('static', filename='img/sprig@2x.webp') }} 2x" width="280" height="94" alt="" loading="lazy">
+  </footer>
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+</body>
+</html>

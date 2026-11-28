@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% from "_macros.html" import plural %}
+{% block content %}
+<section class="container">
+  <h1 class="display">Mes tirages</h1>
+  {% if draws %}
+  <ul class="draw-cards">
+    {% for d, n in draws %}
+    <li class="draw-card">
+      <h2 class="draw-card__name">{{ d.name }}</h2>
+      <p class="muted">{{ plural(n, "participant", "participants") }}</p>
+      <a class="btn btn--primary" href="{{ url_for('web.draw', draw_id=d.id) }}">Ouvrir<span class="sr-only"> {{ d.name }}</span></a>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="lead">Tu ne participes à aucun tirage pour l'instant.</p>
+  {% endif %}
+</section>
+{% endblock %}

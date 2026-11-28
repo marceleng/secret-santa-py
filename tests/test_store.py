@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from secret_santa import store
+from secret_santa.secret_santa.player import Player
+from tests.conftest import ALICE, BOB, CAROL, T0, later
+
+
+def count(conn: sqlite3.Connection, table: str) -> int:
+    return int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+
+
+def test_connect_pragmas(conn: sqlite3.Connection) -> None:
+    assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_save_draw_stores_everything(conn: sqlite3.Connection) -> None:
+    draw_id = store.save_draw(
+        conn, "Noel", [ALICE, BOB, CAROL], {ALICE: {BOB, CAROL}, BOB: {ALICE}}, T0
+    )
+    alice = store.get_person_by_email(conn, ALICE.email)
+    assert alice is not None
+    assert [p.name for p in store.participants(conn, draw_id)] == ["Alice", "Bob", "Carol"]
+    assert [p.name for p in store.recipients(conn, draw_id, alice.id)] == ["Bob", "Carol"]
+    assert [d.name for d in store.draws_for_person(conn, alice.id)] == ["Noel"]
+    assert store.is_participant(conn, draw_id, alice.id)
+
+
+def test_duplicate_draw_refused_and_db_untouched(conn: sqlite3.Connection) -> None:
+    store.save_draw(conn, "Noel", [ALICE, BOB], {ALICE: {BOB}}, T0)
+    before = [count(conn, t) for t in ("person", "draw", "participant", "assignment")]
+    with pytest.raises(store.DuplicateDrawError):
+        store.save_draw(conn, "Noel", [ALICE, CAROL], {ALICE: {CAROL}}, later(5))
+    after = [count(conn, t) for t in ("person", "draw", "participant", "assignment")]
+    assert before == after
+
+
+def test_save_draw_is_atomic_on_failure(conn: sqlite3.Connection) -> None:
+    stranger = Player("Stranger", "s@example.com")
+    with pytest.raises(KeyError):  # assignment refers to a player that is not in the draw
+        store.save_draw(conn, "Broken", [ALICE, BOB], {ALICE: {stranger}}, T0)
+    assert count(conn, "draw") == 0
+    assert count(conn, "person") == 0
+    assert count(conn, "participant") == 0
+
+
+def test_email_upsert_is_case_insensitive_and_updates_name(conn: sqlite3.Connection) -> None:
+    store.save_draw(conn, "One", [ALICE, BOB], {ALICE: {BOB}}, T0)
+    renamed = Player("Alice Martin", "ALICE@Example.com")
+    store.save_draw(conn, "Two", [renamed, CAROL], {renamed: {CAROL}}, later(1))
+    assert count(conn, "person") == 3
+    person = store.get_person_by_email(conn, "alice@EXAMPLE.com")
+    assert person is not None
+    assert person.name == "Alice Martin"
+    assert len(store.draws_for_person(conn, person.id)) == 2
+
+
+def test_items_and_soft_delete(conn: sqlite3.Connection, world: dict[str, int]) -> None:
+    item = store.insert_item(conn, world["draw"], world["Alice"], "Livre", None, None, T0)
+    assert item.deleted_at is None
+    assert store.live_items(conn, world["draw"]) == [item]
+    store.update_item(conn, item.id, "Roman", "https://x.example", "poche")
+    updated = store.get_item(conn, item.id)
+    assert updated is not None
+    assert (updated.title, updated.url, updated.note) == ("Roman", "https://x.example", "poche")
+    store.set_item_deleted(conn, item.id, later(10))
+    assert store.live_items(conn, world["draw"]) == []
+    assert store.live_items_of_owner(conn, world["draw"], world["Alice"]) == []
+    store.set_item_deleted(conn, item.id, None)
+    assert len(store.live_items_of_owner(conn, world["draw"], world["Alice"])) == 1
+
+
+def test_claims(conn: sqlite3.Connection, world: dict[str, int]) -> None:
+    item = store.insert_item(conn, world["draw"], world["Alice"], "Livre", None, None, T0)
+    store.insert_claim(conn, item.id, world["Bob"], later(1))
+    with pytest.raises(store.AlreadyClaimedError):
+        store.insert_claim(conn, item.id, world["Carol"], later(2))
+    claims = store.claims_of_draw(conn, world["draw"])
+    assert [(c.claimer_name, c.item_id) for c in claims] == [("Bob", item.id)]
+    assert not store.delete_claim(conn, item.id, world["Carol"])
+    assert store.delete_claim(conn, item.id, world["Bob"])
+    assert store.claims_of_draw(conn, world["draw"]) == []
+
+
+def test_token_mark_used_is_single_shot(conn: sqlite3.Connection, world: dict[str, int]) -> None:
+    store.insert_token(conn, "h", world["Alice"], T0, later(1800))
+    assert store.latest_token_created_at(conn, world["Alice"]) == T0
+    assert store.latest_token_created_at(conn, world["Bob"]) is None
+    assert store.consume_token(conn, "h", world["Alice"], later(5)) is True
+    assert store.consume_token(conn, "h", world["Alice"], later(6)) is False
+    token = store.get_token(conn, "h")
+    assert token is not None
+    assert token.used_at == later(5)
+    assert store.get_token(conn, "nope") is None
+
+
+def test_naive_datetime_rejected(conn: sqlite3.Connection) -> None:
+    from datetime import datetime
+
+    with pytest.raises(ValueError):
+        store.save_draw(conn, "X", [ALICE], {}, datetime(2026, 1, 1))
+
+
+def test_consume_token_retires_the_persons_other_tokens(
+    conn: sqlite3.Connection, world: dict[str, int]
+) -> None:
+    for name, who in (("a", "Alice"), ("b", "Alice"), ("c", "Bob")):
+        store.insert_token(conn, name, world[who], T0, later(1800))
+    assert store.consume_token(conn, "a", world["Alice"], later(5))
+    used = {n: (store.get_token(conn, n) or None) for n in "abc"}
+    assert used["b"] is not None and used["b"].used_at == later(5)
+    assert used["c"] is not None and used["c"].used_at is None
+    # A token that was already used changes nothing for the others.
+    store.insert_token(conn, "d", world["Alice"], T0, later(1800))
+    assert not store.consume_token(conn, "a", world["Alice"], later(9))
+    d = store.get_token(conn, "d")
+    assert d is not None and d.used_at is None
+
+
+def test_session_epoch_starts_at_zero_and_bumps(
+    conn: sqlite3.Connection, world: dict[str, int]
+) -> None:
+    alice = store.get_person(conn, world["Alice"])
+    assert alice is not None and alice.session_epoch == 0
+    store.bump_session_epoch(conn, world["Alice"])
+    store.bump_session_epoch(conn, world["Alice"])
+    after = store.get_person(conn, world["Alice"])
+    bob = store.get_person(conn, world["Bob"])
+    assert after is not None and after.session_epoch == 2
+    assert bob is not None and bob.session_epoch == 0
+
+
+def test_connect_adds_session_epoch_to_an_existing_database(tmp_path: Path) -> None:
+    path = str(tmp_path / "old.db")
+    old = sqlite3.connect(path)
+    old.executescript(
+        "CREATE TABLE person (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE,"
+        " name TEXT NOT NULL);"
+        "INSERT INTO person (email, name) VALUES ('a@example.com', 'Alice');"
+    )
+    old.close()
+    conn = store.connect(path)
+    try:
+        person = store.get_person(conn, 1)
+        assert person is not None and person.session_epoch == 0
+        store.connect(path).close()  # idempotent
+    finally:
+        conn.close()
+
+
+def test_draw_name_exists(conn: sqlite3.Connection, world: dict[str, int]) -> None:
+    assert store.draw_name_exists(conn, "Noel")
+    assert not store.draw_name_exists(conn, "Autre")

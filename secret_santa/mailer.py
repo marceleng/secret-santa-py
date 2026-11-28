@@ -20,6 +20,8 @@ class MailerSettings:
     server_port: int
     login: str | None
     password: str | None
+    # Seconds, applied to connecting and to every SMTP operation: a dead server must not hang us.
+    timeout: float = 10.0
 
 def _is_service_closing(e: smtplib.SMTPException) -> bool:
     if isinstance(e, smtplib.SMTPRecipientsRefused):
@@ -44,7 +46,8 @@ class Mailer:
     def _connect(self) -> smtplib.SMTP_SSL:
         # Without an explicit context, SMTP_SSL does not verify the server certificate.
         smtp = smtplib.SMTP_SSL(self.settings.server_fqdn, self.settings.server_port,
-                                context=ssl.create_default_context())
+                                context=ssl.create_default_context(),
+                                timeout=self.settings.timeout)
         try:
             if self.settings.login:
                 smtp.login(self.settings.login, self.settings.password)
@@ -68,7 +71,8 @@ class Mailer:
             smtp.close()
 
     @classmethod
-    def __generate_msg(cls, dst: Contact, sender: Contact, subject: str, body: str) -> str:
+    def __generate_msg(cls, dst: Contact, sender: Contact, subject: str, body: str,
+                       html: str | None = None) -> EmailMessage:
         sender_username, sender_domain = sender.email.split('@')
         email = EmailMessage()
         email["Subject"] = subject
@@ -76,12 +80,15 @@ class Mailer:
         email["From"] = Address(sender.name, sender_username, sender_domain)
         email["To"] = f"{dst.name} <{dst.email}>"
         email.set_content(body)
+        if html is not None:
+            email.add_alternative(html, subtype="html")
         return email
 
-    def send_email(self, dst: Contact, sender: Contact, subject: str, body: str):
+    def send_email(self, dst: Contact, sender: Contact, subject: str, body: str,
+                   html: str | None = None):
         if self._smtp is None:
             raise RuntimeError("Mailer is not connected: use it as a context manager")
-        msg = self.__generate_msg(dst, sender, subject, body)
+        msg = self.__generate_msg(dst, sender, subject, body, html)
         if self._smtp.sock is None:
             # smtplib closed the connection after a 421 on the previous email. A server-side
             # drop (e.g. idle timeout) leaves sock set: send_message then raises

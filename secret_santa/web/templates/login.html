@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "_macros.html" import csrf %}
+{% block head %}
+  <meta property="og:title" content="Secret Santa">
+  <meta property="og:description" content="Ton Secret Santa t'attend : retrouve ta personne à gâter et partage tes idées cadeaux.">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="{{ config_base_url() }}{{ url_for('static', filename='img/og.jpg') }}">
+  <meta name="description" content="Retrouve ta personne à gâter et partage tes idées cadeaux.">
+{% endblock %}
+{% block body_class %}page-center{% endblock %}
+{% block content %}
+<section class="card card--center">
+  <img class="card__art" src="{{ url_for('static', filename='img/hero-gift.webp') }}" srcset="{{ url_for('static', filename='img/hero-gift@2x.webp') }} 2x" width="160" height="154" alt="">
+  <h1 class="display">Ton Secret Santa t'attend</h1>
+  <p class="lead">Entre ton adresse email : on t'envoie un lien magique, sans mot de passe.</p>
+  <form class="stack" method="post" action="{{ url_for('web.request_link') }}">
+    {{ csrf() }}
+    <div class="field">
+      <label for="login-email">Ton adresse email</label>
+      <input id="login-email" name="email" type="email" autocomplete="email" inputmode="email" required>
+    </div>
+    <button class="btn btn--primary btn--block" type="submit">Recevoir mon lien</button>
+  </form>
+</section>
+{% endblock %}

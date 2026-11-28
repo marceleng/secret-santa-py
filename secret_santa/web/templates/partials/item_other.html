@@ -1,0 +1,15 @@
+{% from "_macros.html" import icon, tag_body, action_form %}
+{% set item = view.item %}
+<article class="tag tag--{{ view.state }}" id="item-{{ item.id }}" tabindex="-1"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {{ tag_body(item, 4) }}
+  <div class="tag__actions">
+    {% if view.state == "free" %}
+    {{ action_form(url_for('web.claim_item', item_id=item.id), "#item-" ~ item.id, "Je m'en occupe", "btn--primary", ": " ~ item.title) }}
+    {% elif view.state == "mine" %}
+    <p class="tag__status">{{ icon("check") }} C'est moi qui l'offre</p>
+    {{ action_form(url_for('web.unclaim_item', item_id=item.id), "#item-" ~ item.id, "Annuler", "btn--text", "ma réservation de " ~ item.title) }}
+    {% else %}
+    <p class="tag__status tag__status--taken">Pris par {{ view.claimer_name }}</p>
+    {% endif %}
+  </div>
+</article>

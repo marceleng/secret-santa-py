@@ -1,0 +1,9 @@
+{% from "_macros.html" import taken %}
+{% if from_claims %}
+  {% include "partials/my_claims.html" %}
+  {% if view %}{% with oob = true %}{% include "partials/item_other.html" %}{% endwith %}{% endif %}
+{% else %}
+  {% if view %}{% include "partials/item_other.html" %}{% endif %}
+  {% with oob = true %}{% include "partials/my_claims.html" %}{% endwith %}
+{% endif %}
+{% for w in page.others if w.person.id == item.owner_id %}{{ taken(w, oob=True) }}{% endfor %}

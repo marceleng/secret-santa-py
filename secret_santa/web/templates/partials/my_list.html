@@ -1,0 +1,24 @@
+{% from "_macros.html" import count, item_form, tombstone %}
+{% set edit_forms = edit_forms or {} %}
+<section class="panel panel--mine" id="my-list" tabindex="-1" aria-labelledby="my-list-title">
+  <h2 class="panel__title" id="my-list-title">Ma liste {{ count(page) }}</h2>
+  <details class="panel__add add" id="add-idea"{% if not page.my_items or (add_form and add_form.errors) %} open{% endif %}>
+    <summary class="btn btn--outline btn--block add__summary">+ Ajouter une idée</summary>
+    {{ item_form("add", url_for("web.add_item", draw_id=page.draw.id), "#my-list", add_form, none, "Ajouter à ma liste") }}
+  </details>
+  {% if page.my_items or page.my_deleted %}
+  <div class="tag-list">
+    {% for item in page.my_items %}
+      {% with form = edit_forms.get(item.id), is_new = (item.id == new_item_id) %}
+        {% include "partials/item_mine.html" %}
+      {% endwith %}
+    {% endfor %}
+    {% for item in page.my_deleted %}{{ tombstone(item) }}{% endfor %}
+  </div>
+  {% else %}
+  <div class="empty">
+    <img class="empty__art" src="{{ url_for('static', filename='img/empty-list.webp') }}" srcset="{{ url_for('static', filename='img/empty-list@2x.webp') }} 2x" width="140" height="126" alt="">
+    <p>Ta liste est vide. Ajoute une idée, même vague : un livre, une couleur, une taille…</p>
+  </div>
+  {% endif %}
+</section>
