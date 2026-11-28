@@ -4,6 +4,7 @@ import json
 import shlex
 import smtplib
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from getpass import getpass
@@ -11,7 +12,7 @@ from getpass import getpass
 from optparse import OptionParser
 
 from secret_santa import emails, store
-from secret_santa.mailer import Mailer, Contact, MailerSettings
+from secret_santa.mailer import Mailer, Contact, MailerSettings, validate_email_address
 from secret_santa.secret_santa.gift_graph import NGiftGraph
 from secret_santa.secret_santa.incompatibility import Incompatibility
 from secret_santa.secret_santa.player import Player
@@ -19,8 +20,48 @@ from secret_santa.secret_santa.player import Player
 Assignments = dict[Player, set[Player]]
 
 
-class DuplicateEmailError(ValueError):
+class InvalidPlayersError(ValueError):
+    """The players of the input file cannot be used."""
+
+
+class DuplicateEmailError(InvalidPlayersError):
     """Two players share an email address (compared case-insensitively)."""
+
+
+class DuplicateNameError(InvalidPlayersError):
+    """Two players share a name (names identify players when resending)."""
+
+
+class InvalidEmailError(InvalidPlayersError):
+    """Some player emails are not a single plain address."""
+
+
+def check_unique_names(players: set[Player]) -> None:
+    seen: dict[str, str] = {}
+    for player in sorted(players, key=lambda p: (p.name, p.email)):
+        key = player.name.strip().casefold()
+        if key in seen:
+            raise DuplicateNameError(
+                f"two players are named '{seen[key]}' and '{player.name}': names must be unique "
+                "(add a surname or initial)")
+        seen[key] = player.name
+
+
+def check_valid_emails(players: set[Player]) -> None:
+    bad = []
+    for player in sorted(players, key=lambda p: p.name):
+        try:
+            validate_email_address(player.email)
+        except ValueError:
+            bad.append(f"{player.name}: {player.email!r}")
+    if bad:
+        raise InvalidEmailError("invalid email address for " + "; ".join(bad))
+
+
+def check_players(players: set[Player]) -> None:
+    check_unique_names(players)
+    check_valid_emails(players)
+    check_unique_emails(players)
 
 
 def check_unique_emails(players: set[Player]) -> None:
@@ -43,16 +84,29 @@ def ensure_draw_name_free(db_path: str, draw_name: str) -> None:
         conn.close()
 
 
+def _unambiguous_names(participants: list[store.Person], draw_name: str) -> None:
+    seen: set[str] = set()
+    for person in participants:
+        key = person.name.strip().casefold()
+        if key in seen:
+            raise ValueError(
+                f"draw '{draw_name}' has several participants named '{person.name}' (data saved "
+                "before names had to be unique): it cannot be resent safely by name")
+        seen.add(key)
+
+
 def load_saved_draw(db_path: str, draw_name: str, players: set[Player]) -> Assignments:
     """The draw saved in the database, expressed with the players of the input file.
 
     Emails come from the input file, so a wrong address can be fixed before resending.
-    Raises ValueError if the draw does not exist or names players missing from the input file.
+    Raises ValueError if the draw does not exist, has ambiguous names, or names players
+    missing from the input file.
     """
     conn = store.connect(db_path)
     try:
         try:
             saved = store.draw_assignments(conn, draw_name)
+            _unambiguous_names(store.draw_participants_by_name(conn, draw_name), draw_name)
         except store.UnknownDrawError:
             raise ValueError(f"no draw named '{draw_name}' in {db_path}") from None
     finally:
@@ -65,6 +119,61 @@ def load_saved_draw(db_path: str, draw_name: str, players: set[Player]) -> Assig
                          f"{', '.join(sorted(unknown))}")
     return {players_by_name[santa.name]: {players_by_name[p.name] for p in dsts}
             for santa, dsts in saved.items()}
+
+
+@dataclass(frozen=True)
+class EmailCorrection:
+    person_id: int
+    name: str
+    old: str
+    new: str
+
+    def describe(self, dry: bool = False) -> str:
+        scope = f"(applies to every draw {self.name} is in)"
+        if dry:
+            return f"Would update the address of {self.name}: {self.old} -> {self.new} {scope}"
+        return f"Address of {self.name} updated: {self.old} -> {self.new} {scope}"
+
+
+def plan_email_corrections(db_path: str, draw_name: str,
+                           players: set[Player]) -> list[EmailCorrection]:
+    """The participants of the draw whose email in the input file differs from the stored one.
+
+    Matched by name within the draw. Raises store.EmailConflictError if a new address already
+    belongs to another person.
+    """
+    by_name = {p.name: p for p in players}
+    conn = store.connect(db_path)
+    try:
+        try:
+            participants = store.draw_participants_by_name(conn, draw_name)
+        except store.UnknownDrawError:
+            raise ValueError(f"no draw named '{draw_name}' in {db_path}") from None
+        corrections = []
+        for person in participants:
+            player = by_name.get(person.name)
+            if player is None or player.email.casefold() == person.email.casefold():
+                continue
+            owner = store.get_person_by_email(conn, player.email)
+            if owner is not None and owner.id != person.id:
+                raise store.EmailConflictError(
+                    f"the address {player.email} given for {person.name} already belongs to "
+                    f"{owner.name}: nothing was changed and nothing was sent")
+            corrections.append(EmailCorrection(person.id, person.name, person.email, player.email))
+        return corrections
+    finally:
+        conn.close()
+
+
+def apply_email_corrections(db_path: str, corrections: list[EmailCorrection]) -> None:
+    conn = store.connect(db_path)
+    try:
+        store.change_person_emails(conn, {c.person_id: c.new for c in corrections},
+                                   datetime.now(timezone.utc))
+    finally:
+        conn.close()
+    for correction in corrections:
+        print(correction.describe())
 
 
 def report_unsent(messages: list[tuple[Contact, emails.RenderedEmail]], sent: list[str],
@@ -86,7 +195,7 @@ def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumb
          email_subject: str, email_body_template: str, src_contact: Contact, dry: bool,
          base_url: str = "", db_path: str | None = None, draw_name: str | None = None,
          resend: bool = False, only: set[str] | None = None, rerun_command: list[str] | None = None):
-    check_unique_emails(players)
+    check_players(players)
     if (resend or not dry) and (not draw_name or not db_path):
         raise ValueError("draw_name and db_path are required unless dry")
     if only and not resend:
@@ -95,6 +204,7 @@ def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumb
     if resend:
         assert draw_name and db_path
         assignments = load_saved_draw(db_path, draw_name, players)
+        corrections = plan_email_corrections(db_path, draw_name, players)
         if only and (unknown := only - {p.name for p in assignments}):
             raise ValueError(f"unknown players in the draw: {', '.join(sorted(unknown))}")
     else:
@@ -109,6 +219,7 @@ def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumb
         graph.verify_assignments()
         print("Graph is correct!")
         assignments = dict(graph.assignments)
+        corrections = []
 
     # Everything that can fail is done BEFORE the draw is saved, so a failure never leaves a
     # draw in the database that nobody was told about: render every message, then log in to SMTP.
@@ -122,6 +233,8 @@ def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumb
         if only is None or src.name in only]
 
     if dry:
+        for correction in corrections:
+            print(correction.describe(dry=True))
         for dst_contact, rendered in messages:
             print(f'Mail to {dst_contact.name} ({dst_contact.email}):')
             print(rendered.text)
@@ -133,9 +246,16 @@ def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumb
     refused: list[str] = []
     in_flight: str | None = None
     saved = resend  # a resend starts from a draw that is already saved
+    corrections = corrections if resend else []
     try:
         # Connect and log in once, before saving or sending anything.
         with Mailer(mailer_settings) as mailer:
+            if corrections:
+                # Nothing was sent yet, so a conflict here has nothing to resume from.
+                saved = False
+                assert db_path
+                apply_email_corrections(db_path, corrections)
+                saved = True
             if not saved:
                 assert draw_name and db_path
                 conn = store.connect(db_path)
@@ -214,20 +334,21 @@ if __name__ == '__main__':
 
     giftNumber: int = 1 if "giftNumber" not in input_data else input_data["giftNumber"]
     input_players = set(map(lambda x: Player(**x), input_data["players"]))
+    try:
+        check_players(input_players)  # before prompting for anything, and before names are used
+    except InvalidPlayersError as exc:
+        sys.exit(f"Error: {exc}.")
     players_by_name = {p.name: p for p in input_players}
     input_incompatibilities = set(map(
         lambda inc: Incompatibility(players_by_name[inc["fst"]], players_by_name[inc["snd"]],
                                     # Optional: only "fst" gifting "snd" is forbidden.
                                     one_way=inc.get("oneWay", False)),
         input_data["incompatibilities"]))
-    try:
-        check_unique_emails(input_players)  # before prompting for anything
-    except DuplicateEmailError as exc:
-        sys.exit(f"Error: {exc}.")
 
     if options.resend:
         try:  # before prompting too
             saved_assignments = load_saved_draw(db_path, options.draw_name, input_players)
+            plan_email_corrections(db_path, options.draw_name, input_players)
         except ValueError as exc:
             parser.error(str(exc))
         if options.only and (unknown := set(options.only) - {p.name for p in saved_assignments}):

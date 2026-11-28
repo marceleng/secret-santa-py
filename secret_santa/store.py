@@ -6,12 +6,16 @@ callers always pass `now` as a timezone-aware datetime.
 
 from __future__ import annotations
 
+import logging
+import os
 import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from secret_santa.secret_santa.player import Player
+
+log = logging.getLogger(__name__)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS person (
@@ -134,7 +138,32 @@ def _parse_opt(value: str | None) -> datetime | None:
     return None if value is None else _parse(value)
 
 
+def _restrict_permissions(path: str) -> None:
+    """Make the database and its WAL sidecars private to the owner (assignments, emails).
+
+    SQLite creates -wal/-shm with the mode of the main file, so fixing the main file first
+    covers the files created later; sidecars that already exist are fixed here.
+    """
+    if not path or path == ":memory:":
+        return
+    try:
+        os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    except FileExistsError:
+        pass
+    except OSError as exc:
+        log.warning("cannot create %s with mode 0600: %s", path, exc)
+    for candidate in (path, path + "-wal", path + "-shm"):
+        try:
+            if os.stat(candidate).st_mode & 0o077:
+                os.chmod(candidate, 0o600)
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            log.warning("cannot restrict permissions of %s: %s", candidate, exc)
+
+
 def connect(path: str) -> sqlite3.Connection:
+    _restrict_permissions(path)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
@@ -285,6 +314,44 @@ def bump_session_epoch(conn: sqlite3.Connection, person_id: int) -> None:
         conn.execute(
             "UPDATE person SET session_epoch = session_epoch + 1 WHERE id = ?", (person_id,)
         )
+
+
+class EmailConflictError(ValueError):
+    """The new address already belongs to another person."""
+
+
+def draw_participants_by_name(conn: sqlite3.Connection, name: str) -> list[Person]:
+    """The participants of the draw called `name`. Raises UnknownDrawError."""
+    row = conn.execute("SELECT id FROM draw WHERE name = ?", (name,)).fetchone()
+    if row is None:
+        raise UnknownDrawError(name)
+    return participants(conn, row["id"])
+
+
+def change_person_emails(
+    conn: sqlite3.Connection, changes: Mapping[int, str], now: datetime
+) -> None:
+    """Give each person (id -> new address) a new email, all in one transaction.
+
+    The person's sessions end (epoch bump) and every outstanding login token is retired, so
+    only the new mailbox can log in. Raises EmailConflictError, changing nothing, if an address
+    belongs to someone else.
+    """
+    with conn:
+        for person_id, email in changes.items():
+            other = conn.execute(
+                "SELECT 1 FROM person WHERE email = ? AND id != ?", (email, person_id)
+            ).fetchone()
+            if other is not None:
+                raise EmailConflictError(email)
+            conn.execute(
+                "UPDATE person SET email = ?, session_epoch = session_epoch + 1 WHERE id = ?",
+                (email, person_id),
+            )
+            conn.execute(
+                "UPDATE login_token SET used_at = ? WHERE person_id = ? AND used_at IS NULL",
+                (_ts(now), person_id),
+            )
 
 
 # --- items -----------------------------------------------------------------------------------

@@ -19,7 +19,11 @@ dans un fichier : la base est l'unique trace d'un tirage.
 - `--dry` : affiche les emails sans rien envoyer ni enregistrer.
 - `--resend` : renvoie les emails depuis le tirage enregistré sous `--draw-name`, sans retirer.
   `--only NOM` (répétable) limite l'envoi à certains joueurs. Les adresses viennent du fichier
-  d'entrée : on peut donc corriger une adresse refusée avant de renvoyer.
+  d'entrée : on peut donc corriger une adresse refusée avant de renvoyer. Une adresse corrigée
+  est aussi mise à jour dans la base (pour tous les tirages de la personne) : l'ancienne boîte perd
+  l'accès web, les sessions et liens de connexion en cours sont invalidés. `--dry --resend`
+  annonce ces corrections sans les appliquer. Les noms des joueurs doivent être uniques et
+  chaque adresse doit être une adresse simple (sans nom, virgule ni chevrons).
 - En cas d'échec ou de Ctrl-C pendant l'envoi, le script liste qui a reçu son email, qui a été
   refusé (adresse invalide, 5xx) ou était en cours d'envoi, et affiche la commande `--resend`
   exacte pour les autres. Une erreur temporaire (4xx) arrête l'envoi ; un 421 est retenté une fois
@@ -28,6 +32,9 @@ dans un fichier : la base est l'unique trace d'un tirage.
 Options : `-d/--dry`, `-c/--config`, `--db` (défaut : `[Web] db` de la configuration),
 `--draw-name`, `--resend`, `--only`, `--smtp-login` (défaut : `login` de `[SMTP Server]`).
 Le mot de passe SMTP vient de `SMTP_PASSWORD` ou d'une invite.
+
+La base contient les attributions et les adresses : elle est créée en mode `0600` ; placez-la dans
+un répertoire non lisible par les autres utilisateurs (`chmod 700`).
 
 Changement incompatible : `--draw-file` / `draw.json` (et l'ancien `--logfile`) sont remplacés par
 `--db` / `--draw-name`. Un `draw.json` existant n'est pas importé.

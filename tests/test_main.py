@@ -6,6 +6,7 @@ import runpy
 import smtplib
 import sys
 from contextlib import redirect_stdout
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -158,7 +159,7 @@ RERUN = ["python", "main.py", "--resend"]
 
 
 def names(*ns: str) -> set[Player]:
-    return {Player(n, f"{n.lower()}@example.com") for n in ns}
+    return {Player(n, f"{''.join(c for c in n.lower() if c.isalnum())}@example.com") for n in ns}
 
 
 class TestSendingFailures:
@@ -322,3 +323,168 @@ def test_report_quotes_names_in_the_resend_command(capsys: pytest.CaptureFixture
     out = capsys.readouterr().out
     assert "Already sent: A." in out
     assert "python main.py --resend --only 'Jean \"JJ\" Dupont'" in out
+
+
+class TestInputValidation:
+    def test_duplicate_names_rejected_before_anything(self, tmp_path: Path) -> None:
+        players = {Player("Bob", "bob1@example.com"), Player(" bob ", "bob2@example.com"),
+                   Player("Al", "al@example.com")}
+        with patch("main.Mailer") as mailer_cls, \
+                pytest.raises(cli.DuplicateNameError, match="names"):
+            cli.main(players, set(), 1, SETTINGS, "S", BODY, SENDER, False,
+                     db_path=str(tmp_path / "d.db"), draw_name="Noel")
+        mailer_cls.assert_not_called()
+        assert draws(tmp_path / "d.db") == 0
+
+    def test_invalid_emails_are_listed_and_nothing_is_saved(self, tmp_path: Path) -> None:
+        players = {Player("Bob", "bob@example.com, eve@evil.example"),
+                   Player("Al", "al@example.com"), Player("Cy", "nobody")}
+        with patch("main.Mailer") as mailer_cls, pytest.raises(cli.InvalidEmailError) as exc:
+            cli.main(players, set(), 1, SETTINGS, "S", BODY, SENDER, False,
+                     db_path=str(tmp_path / "d.db"), draw_name="Noel")
+        assert "Bob" in str(exc.value) and "Cy" in str(exc.value) and "Al" not in str(exc.value)
+        mailer_cls.assert_not_called()
+        assert draws(tmp_path / "d.db") == 0
+
+    def test_script_exits_on_duplicate_names_before_prompting(
+        self, tmp_path: Path
+    ) -> None:
+        inp = tmp_path / "in.json"
+        inp.write_text(json.dumps({"players": [
+            {"name": "Bob", "email": "a@example.com"}, {"name": "Bob", "email": "b@example.com"}],
+            "incompatibilities": []}))
+        cfg = Path(__file__).parent.parent / "config.example.ini"
+        argv = ["main.py", "-c", str(cfg), "--db", str(tmp_path / "d.db"), "--draw-name", "N",
+                "--smtp-login", "x", str(inp)]
+        with patch.object(sys, "argv", argv), patch("getpass.getpass") as gp, \
+                pytest.raises(SystemExit, match="names must be unique"):
+            runpy.run_path(str(Path(cli.__file__)), run_name="__main__")
+        gp.assert_not_called()
+
+
+class TestResendIdentity:
+    def draw(self, db: Path, players: set[Player]) -> None:
+        with patch("main.Mailer"):
+            cli.main(players, set(), 1, SETTINGS, "S", BODY, SENDER, False,
+                     base_url="u", db_path=str(db), draw_name="Noel")
+
+    def resend(self, db: Path, players: set[Player], only: set[str] | None = None,
+               dry: bool = False) -> MagicMock:
+        with patch("main.Mailer") as mailer_cls:
+            cli.main(players, set(), 1, SETTINGS, "S", BODY, SENDER, dry, base_url="u",
+                     db_path=str(db), draw_name="Noel", resend=True, only=only)
+        return mailer_cls
+
+    def test_legacy_draw_with_ambiguous_names_is_refused(self, tmp_path: Path) -> None:
+        db = tmp_path / "d.db"
+        legacy = {Player("Bob", "bob1@example.com"), Player("Bob", "bob2@example.com"),
+                  Player("Al", "al@example.com"), Player("Cy", "cy@example.com")}
+        conn = store.connect(str(db))
+        ordered = sorted(legacy, key=lambda p: p.email)
+        store.save_draw(conn, "Noel", legacy,
+                        {a: {b} for a, b in zip(ordered, ordered[1:] + ordered[:1], strict=True)},
+                        datetime.now(timezone.utc))
+        conn.close()
+        with patch("main.Mailer") as mailer_cls:
+            with pytest.raises(ValueError, match="several participants named 'Bob'"):
+                cli.load_saved_draw(str(db), "Noel", legacy)
+            # The input file is refused first: its names are ambiguous too.
+            with pytest.raises(cli.DuplicateNameError):
+                self.resend(db, legacy)
+        mailer_cls.assert_not_called()
+
+    def test_resend_sends_every_assignment(self, tmp_path: Path) -> None:
+        db = tmp_path / "d.db"
+        self.draw(db, PLAYERS)
+        mailer_cls = self.resend(db, PLAYERS)
+        assert mailer_cls.return_value.__enter__.return_value.send_email.call_count == 4
+
+    def test_correction_moves_login_to_the_new_address(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        from secret_santa import auth
+        db = tmp_path / "d.db"
+        self.draw(db, PLAYERS)
+        conn = store.connect(str(db))
+        bob = store.get_person_by_email(conn, "bob@example.com")
+        assert bob is not None
+        old_token = auth.issue_token(conn, "bob@example.com", datetime.now(timezone.utc))
+        assert old_token is not None
+        epoch = bob.session_epoch
+        fixed = {Player(p.name, "robert@example.com" if p.name == "Bob" else p.email)
+                 for p in PLAYERS}
+        mailer_cls = self.resend(db, fixed)
+        send = mailer_cls.return_value.__enter__.return_value.send_email
+        assert send.call_count == 4
+        assert "Address of Bob updated: bob@example.com -> robert@example.com " \
+               "(applies to every draw Bob is in)" in capsys.readouterr().out
+        later = datetime.now(timezone.utc) + timedelta(minutes=2)
+        assert auth.issue_token(conn, "bob@example.com", later) is None
+        fresh = auth.issue_token(conn, "robert@example.com", later)
+        assert fresh is not None and fresh.person.id == bob.id
+        assert auth.redeem_token(conn, fresh.raw, later).id == bob.id
+        updated = store.get_person(conn, bob.id)
+        assert updated is not None and updated.session_epoch > epoch  # sessions are rejected
+        with pytest.raises(auth.InvalidToken):
+            auth.redeem_token(conn, old_token.raw, later)
+        conn.close()
+
+    def test_case_only_difference_is_not_a_correction(self, tmp_path: Path) -> None:
+        db = tmp_path / "d.db"
+        self.draw(db, PLAYERS)
+        same = {Player(p.name, p.email.upper()) for p in PLAYERS}
+        assert cli.plan_email_corrections(str(db), "Noel", same) == []
+
+    def test_conflict_changes_and_sends_nothing(self, tmp_path: Path) -> None:
+        db = tmp_path / "d.db"
+        self.draw(db, PLAYERS)
+        # The address belongs to someone outside the draw.
+        conn = store.connect(str(db))
+        with conn:
+            conn.execute("INSERT INTO person (email, name) VALUES ('zed@example.com', 'Zed')")
+        conn.close()
+        clash = {Player(p.name, "zed@example.com" if p.name == "Bob" else p.email)
+                 for p in PLAYERS}
+        with patch("main.Mailer") as mailer_cls, \
+                pytest.raises(store.EmailConflictError, match="Zed"):
+            cli.main(clash, set(), 1, SETTINGS, "S", BODY, SENDER, False, db_path=str(db),
+                     draw_name="Noel", resend=True)
+        mailer_cls.return_value.__enter__.return_value.send_email.assert_not_called()
+        conn = store.connect(str(db))
+        assert store.get_person_by_email(conn, "bob@example.com") is not None
+        conn.close()
+
+    def test_conflict_detected_at_apply_time_rolls_everything_back(self, tmp_path: Path) -> None:
+        db = tmp_path / "d.db"
+        self.draw(db, PLAYERS)
+        conn = store.connect(str(db))
+        alice = store.get_person_by_email(conn, "alice@example.com")
+        bob = store.get_person_by_email(conn, "bob@example.com")
+        assert alice is not None and bob is not None
+        with conn:
+            conn.execute("INSERT INTO person (email, name) VALUES ('zed@example.com', 'Zed')")
+        conn.close()
+        corrections = [
+            cli.EmailCorrection(alice.id, "Alice", "alice@example.com", "a2@example.com"),
+            cli.EmailCorrection(bob.id, "Bob", "bob@example.com", "zed@example.com")]
+        with pytest.raises(store.EmailConflictError):
+            cli.apply_email_corrections(str(db), corrections)
+        conn = store.connect(str(db))
+        assert store.get_person_by_email(conn, "alice@example.com") is not None
+        conn.close()
+
+    def test_dry_resend_reports_but_changes_nothing(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        db = tmp_path / "d.db"
+        self.draw(db, PLAYERS)
+        fixed = {Player(p.name, "robert@example.com" if p.name == "Bob" else p.email)
+                 for p in PLAYERS}
+        mailer_cls = self.resend(db, fixed, dry=True)
+        mailer_cls.assert_not_called()
+        assert "Would update the address of Bob: bob@example.com -> robert@example.com" \
+            in capsys.readouterr().out
+        conn = store.connect(str(db))
+        assert store.get_person_by_email(conn, "bob@example.com") is not None
+        assert store.get_person_by_email(conn, "robert@example.com") is None
+        conn.close()

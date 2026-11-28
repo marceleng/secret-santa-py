@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -156,3 +158,77 @@ def test_connect_adds_session_epoch_to_an_existing_database(tmp_path: Path) -> N
 def test_draw_name_exists(conn: sqlite3.Connection, world: dict[str, int]) -> None:
     assert store.draw_name_exists(conn, "Noel")
     assert not store.draw_name_exists(conn, "Autre")
+
+
+def _modes(path: Path) -> dict[str, int]:
+    return {p.name: p.stat().st_mode & 0o777
+            for p in (path, Path(f"{path}-wal"), Path(f"{path}-shm")) if p.exists()}
+
+
+def test_database_and_sidecars_are_private_even_with_a_permissive_umask(tmp_path: Path) -> None:
+    old = os.umask(0o022)
+    try:
+        path = tmp_path / "private.db"
+        conn = store.connect(str(path))
+        store.save_draw(conn, "Noel", [ALICE], {}, T0)  # a write: WAL and SHM now exist
+        modes = _modes(path)
+        assert set(modes) == {"private.db", "private.db-wal", "private.db-shm"}
+        assert set(modes.values()) == {0o600}
+        conn.close()
+    finally:
+        os.umask(old)
+
+
+def test_existing_permissive_database_and_sidecars_are_tightened(tmp_path: Path) -> None:
+    old = os.umask(0o022)
+    try:
+        path = tmp_path / "old.db"
+        keep = store.connect(str(path))  # keeps the sidecars alive
+        store.save_draw(keep, "Noel", [ALICE], {}, T0)
+        for p in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
+            p.chmod(0o644)
+        other = store.connect(str(path))
+        assert set(_modes(path).values()) == {0o600}
+        other.close()
+        keep.close()
+    finally:
+        os.umask(old)
+
+
+def test_chmod_failure_only_warns(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    path = tmp_path / "x.db"
+    store.connect(str(path)).close()
+    path.chmod(0o644)
+    with patch("secret_santa.store.os.chmod", side_effect=PermissionError("not owner")):
+        store.connect(str(path)).close()
+    assert "cannot restrict permissions" in caplog.text
+
+
+def test_in_memory_database_is_left_alone() -> None:
+    store.connect(":memory:").close()
+
+
+def test_change_person_emails_ends_sessions_and_tokens(
+    conn: sqlite3.Connection, world: dict[str, int]
+) -> None:
+    store.insert_token(conn, "h1", world["Bob"], T0, later(1800))
+    store.insert_token(conn, "h2", world["Alice"], T0, later(1800))
+    store.change_person_emails(conn, {world["Bob"]: "robert@example.com"}, later(5))
+    bob = store.get_person(conn, world["Bob"])
+    assert bob is not None and bob.email == "robert@example.com" and bob.session_epoch == 1
+    assert store.get_person_by_email(conn, "bob@example.com") is None
+    token = store.get_token(conn, "h1")
+    assert token is not None and token.used_at is not None
+    other = store.get_token(conn, "h2")
+    assert other is not None and other.used_at is None
+
+
+def test_change_person_emails_conflict_changes_nothing(
+    conn: sqlite3.Connection, world: dict[str, int]
+) -> None:
+    with pytest.raises(store.EmailConflictError):
+        store.change_person_emails(
+            conn, {world["Bob"]: "new@example.com", world["Carol"]: "ALICE@example.com"}, later(5)
+        )
+    bob = store.get_person(conn, world["Bob"])
+    assert bob is not None and bob.email == "bob@example.com" and bob.session_epoch == 0
