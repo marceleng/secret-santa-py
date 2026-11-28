@@ -1,0 +1,18 @@
+{#- Light tokens from web/static/app.css. Email clients drop most <style> rules, so these are inlined;
+    the dark ones live in base.html's <style> (clients that honour it also honour classes). -#}
+{% set paper = "#FBF7EF" %}
+{% set surface = "#FFFDF8" %}
+{% set ink = "#1F3D2B" %}
+{% set muted = "#52625A" %}
+{% set berry = "#A4243B" %}
+{% set gold = "#C9A227" %}
+{% set line = "#D9CFBB" %}
+{% set serif = "font-family:Fraunces,'Iowan Old Style',Georgia,serif;" %}
+{% set sans = "font-family:Inter,-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;" %}
+{% set small = "margin:12px 0 0 0;font-size:14px;line-height:1.5;color:" ~ muted ~ ";" %}
+
+{% macro button(href, label) %}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:24px auto 8px auto;"><tr>
+<td class="e-btn" align="center" bgcolor="{{ berry }}" style="border-radius:999px;background-color:{{ berry }};box-shadow:0 6px 16px -6px rgba(164,36,59,.7);"><a href="{{ href }}" style="display:inline-block;padding:13px 28px;{{ sans }}font-size:16px;line-height:18px;font-weight:600;color:#FFFFFF;text-decoration:none;border-radius:999px;">{{ label }}</a></td>
+</tr></table>
+{% endmacro %}

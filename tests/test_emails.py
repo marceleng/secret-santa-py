@@ -14,11 +14,11 @@ def test_draw_email_text_comes_from_config_template_and_html_is_escaped() -> Non
     )
     assert mail.text == "Dear <Al>, give to Bob & Co.\n\nSee https://s.example.com"
     assert "&lt;Al&gt;" in mail.html and "Bob &amp; Co" in mail.html
-    assert "https://s.example.com/static/img/email-banner.jpg" in mail.html
+    assert "https://s.example.com/static/img/email-gift.png" in mail.html
     assert "#A4243B" in mail.html and "<table" in mail.html
 
 
-def test_draw_email_html_is_only_template_paragraphs_button_and_banner() -> None:
+def test_draw_email_html_is_only_template_paragraphs_and_button() -> None:
     mail = render_draw_email(
         text_template="Para one {recipient}.\n\nPara two",
         subject="S",

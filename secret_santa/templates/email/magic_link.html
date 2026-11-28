@@ -1,11 +1,13 @@
 {% extends "base.html" %}
+{% import "_style.html" as s %}
 {% block title %}Ton lien de connexion{% endblock %}
+{% block heading %}Bonjour {{ name }} !{% endblock %}
 {% block body %}
-<p style="margin:0 0 16px 0;font-size:24px;font-style:italic;">Bonjour {{ name }} !</p>
-<p style="margin:0 0 16px 0;">Voici ton lien pour te connecter à Secret Santa. Il est valable {{ minutes }} minutes et ne fonctionne qu'une seule fois.</p>
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 16px 0;"><tr>
-<td align="center" bgcolor="#A4243B" style="border-radius:999px;"><a href="{{ link }}" style="display:inline-block;padding:14px 28px;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:bold;color:#FFFFFF;text-decoration:none;border-radius:999px;">Me connecter</a></td>
-</tr></table>
-<p style="margin:0 0 16px 0;font-size:14px;color:#5B6B5F;">Le bouton ne marche pas ? Copie cette adresse dans ton navigateur :<br><span style="word-break:break-all;">{{ link }}</span></p>
+<p style="margin:0 0 12px 0;font-size:19px;">Voici ton lien pour te connecter à Secret Santa.</p>
+<p class="e-muted" style="margin:0;color:{{ s.muted }};">Il est valable {{ minutes }} minutes et ne marche qu'une fois.</p>
+{{ s.button(link, "Me connecter") }}
 {% endblock %}
-{% block footer %}Tu n'as pas demandé ce lien ? Tu peux simplement ignorer ce message.{% endblock %}
+{% block footer %}
+<p class="e-muted e-line" style="{{ s.small }}margin-top:24px;padding-top:20px;border-top:1px dashed {{ s.line }};">Le bouton ne marche pas ? Copie cette adresse dans ton navigateur :<br><span style="overflow-wrap:anywhere;word-break:break-all;">{{ link }}</span></p>
+<p class="e-muted" style="{{ s.small }}">Tu n'as pas demandé ce lien ? Tu peux simplement ignorer ce message.</p>
+{% endblock %}

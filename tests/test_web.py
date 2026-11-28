@@ -187,7 +187,7 @@ def test_login_email_contains_link_and_html(app: Flask, sender: FakeSender) -> N
     link = sender.last_link(ALICE.email)
     assert link.startswith("https://santa.example.com/login/")
     assert link in message.html
-    assert "email-banner.jpg" in message.html
+    assert "email-gift.png" in message.html
 
 
 def test_sent_page_echoes_escaped_address_from_the_session_not_the_url(app: Flask) -> None:

@@ -31,8 +31,8 @@ def join_names(names: Sequence[str]) -> str:
     return f"{', '.join(names[:-1])} et {names[-1]}"
 
 
-def _banner(base_url: str) -> str:
-    return f"{base_url.rstrip('/')}/static/img/email-banner.jpg"
+def _static(base_url: str) -> str:
+    return f"{base_url.rstrip('/')}/static"
 
 
 def render_draw_email(
@@ -47,7 +47,7 @@ def render_draw_email(
     text = text_template.format(santa=santa, recipient=recipient, url=base_url)
     html = _ENV.get_template("draw.html").render(
         url=base_url,
-        banner=_banner(base_url),
+        static=_static(base_url),
         text_paragraphs=[p.strip() for p in text.split("\n\n") if p.strip()],
     )
     return RenderedEmail(subject=subject, text=text, html=html)
@@ -60,7 +60,7 @@ def render_magic_link_email(
         "name": name,
         "link": link,
         "minutes": valid_minutes,
-        "banner": _banner(base_url),
+        "static": _static(base_url),
     }
     return RenderedEmail(
         subject="Ton lien de connexion Secret Santa",
