@@ -1,0 +1,21 @@
+{#- Light tokens from web/static/app.css. Email clients drop most <style> rules, so these are inlined;
+    the dark ones live in base.html's <style> (clients that honour it also honour classes). -#}
+{% set paper = "#FBF7EF" %}
+{% set surface = "#FFFDF8" %}
+{% set ink = "#1F3D2B" %}
+{% set muted = "#52625A" %}
+{% set berry = "#A4243B" %}
+{% set gold = "#C9A227" %}
+{% set line = "#D9CFBB" %}
+{#- No web fonts: Outlook falls back to Times New Roman when it meets them, and most clients
+    don't load them anyway. Iowan Old Style is the site's own Apple fallback for Fraunces. #}
+{% set serif = "font-family:'Iowan Old Style',Georgia,serif;" %}
+{% set sans = "font-family:-apple-system,BlinkMacSystemFont,system-ui,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;" %}
+{% set small = "margin:12px 0 0 0;font-size:14px;line-height:1.5;color:" ~ muted ~ ";" %}
+
+{#- Padding sits on the <a> for the click area; mso-padding-alt gives Outlook (which ignores it) the same size. #}
+{% macro button(href, label) %}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="margin:24px auto 8px auto;"><tr>
+<td class="e-btn" align="center" bgcolor="{{ berry }}" style="border-radius:999px;background-color:{{ berry }};box-shadow:0 6px 16px -6px rgba(164,36,59,.7);mso-padding-alt:13px 28px;"><a href="{{ href }}" style="display:inline-block;padding:13px 28px;{{ sans }}font-size:16px;line-height:18px;font-weight:600;color:#FFFFFF;text-decoration:none;border-radius:999px;">{{ label }}</a></td>
+</tr></table>
+{% endmacro %}

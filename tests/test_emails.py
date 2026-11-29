@@ -12,13 +12,15 @@ def test_draw_email_text_comes_from_config_template_and_html_is_escaped() -> Non
         recipient="Bob & Co",
         base_url="https://s.example.com",
     )
-    assert mail.text == "Dear <Al>, give to Bob & Co.\n\nSee https://s.example.com"
+    assert mail.text == (
+        "Ton tirage Secret Santa est prêt.\n\nDear <Al>, give to Bob & Co.\n\nSee https://s.example.com"
+    )
     assert "&lt;Al&gt;" in mail.html and "Bob &amp; Co" in mail.html
-    assert "https://s.example.com/static/img/email-banner.jpg" in mail.html
+    assert "https://s.example.com/static/img/email-gift.png" in mail.html
     assert "#A4243B" in mail.html and "<table" in mail.html
 
 
-def test_draw_email_html_is_only_template_paragraphs_button_and_banner() -> None:
+def test_draw_email_html_is_only_template_paragraphs_and_button() -> None:
     mail = render_draw_email(
         text_template="Para one {recipient}.\n\nPara two",
         subject="S",
@@ -32,9 +34,23 @@ def test_draw_email_html_is_only_template_paragraphs_button_and_banner() -> None
     assert 'href="https://s.example.com"' in mail.html
 
 
+def test_draw_email_html_keeps_french_punctuation_attached_and_styles_the_link() -> None:
+    mail = render_draw_email(
+        text_template="Garde le secret !\n\nIci : {url}",
+        subject="S",
+        santa="A",
+        recipient="B",
+        base_url="https://s.example.com",
+    )
+    assert "secret\u00a0!" in mail.html and "Ici\u00a0:" in mail.html
+    assert '<a class="e-link" href="https://s.example.com" style="color:#A4243B;">' in mail.html
+    # The text part is untouched.
+    assert mail.text.endswith("Garde le secret !\n\nIci : https://s.example.com")
+
+
 def test_draw_email_preheader_is_hidden_and_does_not_name_the_recipient() -> None:
     mail = render_draw_email(
-        text_template="x",
+        text_template="Hi {santa}, give to {recipient} !",
         subject="S",
         santa="Alice",
         recipient="Bob",
@@ -42,8 +58,12 @@ def test_draw_email_preheader_is_hidden_and_does_not_name_the_recipient() -> Non
     )
     start = mail.html.index("display:none")
     preheader = mail.html[start : mail.html.index("</div>", start)]
+    assert start < mail.html.index("<h1")
     assert "Ton tirage Secret Santa est prêt" in preheader
-    assert "Bob" not in preheader and "Alice" not in preheader
+    assert "Bob" in mail.html and "Bob" not in preheader and "Alice" not in preheader
+    assert mail.text.startswith("Ton tirage Secret Santa est prêt.\n\n")
+    # Filler stops inbox previews from reading on into the letter, which names the recipient.
+    assert preheader.count("&zwnj;") >= 100
 
 
 def test_join_names_uses_french_et() -> None:
@@ -59,6 +79,10 @@ def test_magic_link_email() -> None:
     )
     assert "https://s/login/tok" in mail.text and "https://s/login/tok" in mail.html
     assert "30 minutes" in mail.text
+    # The button itself, not just the fallback link in the footer.
+    assert 'bgcolor="#A4243B"' in mail.html
+    assert '<a href="https://s/login/tok" style="display:inline-block' in mail.html
+    assert "Ton lien de connexion, valable 30 minutes" in mail.html
 
 
 def test_mailer_adds_html_alternative(monkeypatch) -> None:  # type: ignore[no-untyped-def]
