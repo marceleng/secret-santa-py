@@ -10,7 +10,7 @@
 {#- No web fonts: Outlook falls back to Times New Roman when it meets them, and most clients
     don't load them anyway. Iowan Old Style is the site's own Apple fallback for Fraunces. #}
 {% set serif = "font-family:'Iowan Old Style',Georgia,serif;" %}
-{% set sans = "font-family:-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;" %}
+{% set sans = "font-family:-apple-system,BlinkMacSystemFont,system-ui,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;" %}
 {% set small = "margin:12px 0 0 0;font-size:14px;line-height:1.5;color:" ~ muted ~ ";" %}
 
 {#- Padding sits on the <a> for the click area; mso-padding-alt gives Outlook (which ignores it) the same size. #}

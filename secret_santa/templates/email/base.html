@@ -22,17 +22,22 @@
   .e-sprig { filter: brightness(1.15) saturate(.9); }
 }
 </style>
-{#- Older Outlooks only try the first font of a stack and fall back to Times New Roman. #}
-<!--[if mso]><style>* { font-family: 'Segoe UI', Arial, sans-serif !important; } h1, .e-serif { font-family: Georgia, serif !important; }</style><![endif]-->
+{#- Older Outlooks only try the first font of a stack and fall back to Times New Roman.
+    Word handles element selectors and single classes, not * or a second class. #}
+<!--[if mso]><style>body, table, td, div, p, a, span { font-family: 'Segoe UI', Arial, sans-serif !important; } h1, .e-serif { font-family: Georgia, serif !important; }</style><![endif]-->
 </head>
 <body class="e-paper" style="margin:0;padding:0;background-color:{{ s.paper }};-webkit-text-size-adjust:100%;">
-{% block preheader %}{% endblock %}
-<table role="presentation" class="e-paper" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:{{ s.paper }};">
+{% if preheader is defined %}
+{#- Shown in the inbox list next to the subject. The invisible filler stops clients from
+    reading on into the email (for the draw, the letter names the recipient). #}
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all;font-size:1px;line-height:1px;">{{ preheader }}{% for _ in range(400) %}&#847;&zwnj;&nbsp;{% endfor %}</div>
+{% endif %}
+<table role="presentation" class="e-paper" lang="fr" dir="ltr" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:{{ s.paper }};">
 <tr><td align="center" style="padding:24px 16px 8px 16px;">
 {#- Outlook ignores max-width: this ghost table caps the column there. #}
 <!--[if mso]><table role="presentation" width="480" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" width="480" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:480px;">
-<tr><td class="e-ink e-serif" align="center" style="padding:0 0 20px 0;{{ s.serif }}font-size:24px;line-height:1.2;font-style:italic;font-weight:600;color:{{ s.ink }};"><span class="e-gold" style="font-style:normal;font-size:19px;color:{{ s.gold }};">&#10022;</span> Secret Santa</td></tr>
+<tr><td class="e-serif" align="center" style="padding:0 0 20px 0;{{ s.serif }}font-size:24px;line-height:1.2;font-style:italic;font-weight:600;color:{{ s.ink }};"><span class="e-gold" aria-hidden="true" style="font-style:normal;font-size:19px;color:{{ s.gold }};">&#10022;</span> <span class="e-ink">Secret Santa</span></td></tr>
 <tr><td class="e-card" align="center" style="padding:32px 24px;background-color:{{ s.surface }};border:1px solid {{ s.line }};border-radius:22px;box-shadow:0 2px 4px rgba(74,52,20,.10),0 14px 32px rgba(74,52,20,.16);text-align:center;">
 {#- The PNG carries the site's .card__art drop-shadow in its transparent margin. #}
 <img src="{{ static }}/img/email-gift.png" width="188" height="182" alt="" style="display:block;margin:0 auto 6px auto;width:188px;max-width:188px;height:auto;border:0;">

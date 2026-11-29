@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
+from markupsafe import Markup, escape
+
+# Neutral opener for the text part: clients that preview the text/plain alternative
+# stop here instead of reaching the letter, which names the recipient.
+TEXT_OPENER = "Ton tirage Secret Santa est prêt.\n\n"
 
 _ENV = Environment(
     loader=FileSystemLoader(str(Path(__file__).parent / "templates" / "email")),
@@ -44,13 +50,21 @@ def render_draw_email(
     base_url: str,
 ) -> RenderedEmail:
     """Text and HTML both come from the configured template (existing configs keep working)."""
-    text = text_template.format(santa=santa, recipient=recipient, url=base_url)
+    letter = text_template.format(santa=santa, recipient=recipient, url=base_url)
     html = _ENV.get_template("draw.html").render(
         url=base_url,
         static=_static(base_url),
-        text_paragraphs=[p.strip() for p in text.split("\n\n") if p.strip()],
+        text_paragraphs=[_html_paragraph(p.strip(), base_url) for p in letter.split("\n\n") if p.strip()],
     )
-    return RenderedEmail(subject=subject, text=text, html=html)
+    return RenderedEmail(subject=subject, text=TEXT_OPENER + letter, html=html)
+
+
+def _html_paragraph(paragraph: str, url: str) -> Markup:
+    """Escape, keep French ! ? : ; » off the start of a line, and style the app link like the site's."""
+    html = re.sub(r" (?=[!?:;»])", "\u00a0", str(escape(paragraph)))
+    link, berry = str(escape(url)), _ENV.get_template("_style.html").module.berry
+    html = html.replace(link, f'<a class="e-link" href="{link}" style="color:{berry};">{link}</a>')
+    return Markup(html)
 
 
 def render_magic_link_email(

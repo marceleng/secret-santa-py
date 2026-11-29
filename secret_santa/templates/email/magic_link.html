@@ -1,13 +1,14 @@
 {% extends "base.html" %}
 {% import "_style.html" as s %}
 {% block title %}Ton lien de connexion{% endblock %}
-{% block heading %}Bonjour {{ name }} !{% endblock %}
+{% set preheader = "Ton lien de connexion, valable " ~ minutes ~ " minutes" %}
+{% block heading %}Bonjour {{ name }}&nbsp;!{% endblock %}
 {% block body %}
 <p style="margin:0 0 12px 0;font-size:19px;">Voici ton lien pour te connecter à Secret Santa.</p>
 <p class="e-muted" style="margin:0;color:{{ s.muted }};">Il est valable {{ minutes }} minutes et ne marche qu'une fois.</p>
 {{ s.button(link, "Me connecter") }}
 {% endblock %}
 {% block footer %}
-<p class="e-muted e-line" style="{{ s.small }}margin-top:24px;padding-top:20px;border-top:1px dashed {{ s.line }};">Le bouton ne marche pas ? Copie cette adresse dans ton navigateur :<br><a class="e-link" href="{{ link }}" style="color:{{ s.berry }};overflow-wrap:anywhere;word-break:break-all;">{{ link }}</a></p>
-<p class="e-muted" style="{{ s.small }}">Tu n'as pas demandé ce lien ? Tu peux simplement ignorer ce message.</p>
+<p class="e-muted e-line" style="{{ s.small }}margin-top:24px;padding-top:20px;border-top:1px dashed {{ s.line }};">Le bouton ne marche pas&nbsp;? Copie cette adresse dans ton navigateur&nbsp;:<br><a class="e-link" href="{{ link }}" style="color:{{ s.berry }};overflow-wrap:anywhere;word-break:break-all;">{{ link }}</a></p>
+<p class="e-muted" style="{{ s.small }}">Tu n'as pas demandé ce lien&nbsp;? Tu peux simplement ignorer ce message.</p>
 {% endblock %}
