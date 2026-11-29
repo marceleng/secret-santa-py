@@ -44,6 +44,8 @@ def test_draw_email_preheader_is_hidden_and_does_not_name_the_recipient() -> Non
     preheader = mail.html[start : mail.html.index("</div>", start)]
     assert "Ton tirage Secret Santa est prêt" in preheader
     assert "Bob" not in preheader and "Alice" not in preheader
+    # Filler stops inbox previews from reading on into the letter, which names the recipient.
+    assert preheader.count("&zwnj;") >= 100
 
 
 def test_join_names_uses_french_et() -> None:

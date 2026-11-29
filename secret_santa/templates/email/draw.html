@@ -2,13 +2,17 @@
 {% from "_style.html" import button %}
 {% block title %}Ton Secret Santa{% endblock %}
 {% block preheader %}
-{# Shown in the inbox list next to the subject: it must not reveal who the recipient is. #}
-<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all;font-size:1px;line-height:1px;">Ton tirage Secret Santa est prêt 🎁</div>
+{# Shown in the inbox list next to the subject: it must not reveal who the recipient is.
+   The invisible filler stops clients from reading on into the letter, which names them. #}
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;mso-hide:all;font-size:1px;line-height:1px;">Ton tirage Secret Santa est prêt 🎁{% for _ in range(150) %}&#847;&zwnj;&nbsp;{% endfor %}</div>
 {% endblock %}
 {% block heading %}Ton Secret Santa t'attend{% endblock %}
 {% block body %}
+{# The configured text is a letter: left-aligned like the site's .stack, not centred. #}
+<div style="text-align:left;">
 {% for paragraph in text_paragraphs %}
 <p style="margin:0 0 12px 0;overflow-wrap:anywhere;">{{ paragraph }}</p>
 {% endfor %}
+</div>
 {{ button(url, "Ouvrir mon Secret Santa") }}
 {% endblock %}

@@ -1,5 +1,5 @@
 {#- Mirrors the site's login card. Inline styles come from _style.html; the <style> block only adds
-    the web fonts and dark mode (web/static/app.css dark tokens) where the client supports them. #}
+    dark mode (web/static/app.css dark tokens) where the client supports it. #}
 {% import "_style.html" as s %}
 <!doctype html>
 <html lang="fr">
@@ -10,35 +10,41 @@
 <meta name="supported-color-schemes" content="light dark">
 <title>{% block title %}Secret Santa{% endblock %}</title>
 <style>
-@font-face { font-family: "Fraunces"; src: url("{{ static }}/vendor/fraunces-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; }
-@font-face { font-family: "Fraunces"; src: url("{{ static }}/vendor/fraunces-latin-wght-italic.woff2") format("woff2"); font-weight: 100 900; font-style: italic; }
-@font-face { font-family: "Inter"; src: url("{{ static }}/vendor/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-style: normal; }
 @media (prefers-color-scheme: dark) {
   .e-paper { background-color: #0F1F17 !important; }
-  .e-card { background-color: #17301F !important; border-color: #2F4A3A !important; }
+  .e-card { background-color: #17301F !important; border-color: #2F4A3A !important; box-shadow: 0 2px 4px rgba(0,0,0,.35), 0 14px 32px rgba(0,0,0,.40) !important; }
   .e-ink { color: #F3EBDC !important; }
   .e-muted { color: #AEBDB1 !important; }
   .e-line { border-color: #2F4A3A !important; }
+  .e-gold { color: #D9B53A !important; }
+  .e-link { color: #F28CA0 !important; }
   .e-btn { background-color: #C23A55 !important; }
+  .e-sprig { filter: brightness(1.15) saturate(.9); }
 }
 </style>
+{#- Older Outlooks only try the first font of a stack and fall back to Times New Roman. #}
+<!--[if mso]><style>* { font-family: 'Segoe UI', Arial, sans-serif !important; } h1, .e-serif { font-family: Georgia, serif !important; }</style><![endif]-->
 </head>
 <body class="e-paper" style="margin:0;padding:0;background-color:{{ s.paper }};-webkit-text-size-adjust:100%;">
 {% block preheader %}{% endblock %}
 <table role="presentation" class="e-paper" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:{{ s.paper }};">
 <tr><td align="center" style="padding:24px 16px 8px 16px;">
+{#- Outlook ignores max-width: this ghost table caps the column there. #}
+<!--[if mso]><table role="presentation" width="480" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
 <table role="presentation" width="480" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:480px;">
-<tr><td class="e-ink" align="center" style="padding:0 0 20px 0;{{ s.serif }}font-size:24px;line-height:1.2;font-style:italic;font-weight:600;color:{{ s.ink }};"><span style="font-style:normal;font-size:19px;color:{{ s.gold }};">&#10022;</span> Secret Santa</td></tr>
+<tr><td class="e-ink e-serif" align="center" style="padding:0 0 20px 0;{{ s.serif }}font-size:24px;line-height:1.2;font-style:italic;font-weight:600;color:{{ s.ink }};"><span class="e-gold" style="font-style:normal;font-size:19px;color:{{ s.gold }};">&#10022;</span> Secret Santa</td></tr>
 <tr><td class="e-card" align="center" style="padding:32px 24px;background-color:{{ s.surface }};border:1px solid {{ s.line }};border-radius:22px;box-shadow:0 2px 4px rgba(74,52,20,.10),0 14px 32px rgba(74,52,20,.16);text-align:center;">
-<img src="{{ static }}/img/email-gift.png" width="160" height="154" alt="" style="display:block;margin:0 auto 24px auto;width:160px;max-width:160px;height:auto;border:0;">
-<h1 class="e-ink" style="margin:0 0 16px 0;{{ s.serif }}font-size:32px;line-height:1.15;font-weight:650;letter-spacing:-.01em;color:{{ s.ink }};">{% block heading %}{% endblock %}</h1>
+{#- The PNG carries the site's .card__art drop-shadow in its transparent margin. #}
+<img src="{{ static }}/img/email-gift.png" width="188" height="182" alt="" style="display:block;margin:0 auto 6px auto;width:188px;max-width:188px;height:auto;border:0;">
+<h1 class="e-ink" style="margin:0 0 16px 0;{{ s.serif }}font-size:32px;line-height:1.15;font-weight:700;letter-spacing:-.01em;color:{{ s.ink }};overflow-wrap:anywhere;">{% block heading %}{% endblock %}</h1>
 <div class="e-ink" style="{{ s.sans }}font-size:17px;line-height:1.5;color:{{ s.ink }};">
 {% block body %}{% endblock %}
 {% block footer %}{% endblock %}
 </div>
 </td></tr>
-<tr><td align="center" style="padding:24px 0 32px 0;"><img src="{{ static }}/img/email-sprig.png" width="200" height="67" alt="" style="display:block;margin:0 auto;width:200px;height:auto;border:0;opacity:.85;"></td></tr>
+<tr><td align="center" style="padding:24px 0 32px 0;"><img class="e-sprig" src="{{ static }}/img/email-sprig.png" width="200" height="67" alt="" style="display:block;margin:0 auto;width:200px;height:auto;border:0;opacity:.85;"></td></tr>
 </table>
+<!--[if mso]></td></tr></table><![endif]-->
 </td></tr>
 </table>
 </body>
