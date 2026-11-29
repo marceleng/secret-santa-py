@@ -97,9 +97,12 @@ def test_missing_required_key(tmp_path: Path) -> None:
         load_config(str(ini), environ={})
 
 
-def test_header_image_defaults_to_the_gift_and_must_exist(tmp_path: Path) -> None:
+def test_header_image_defaults_to_the_gift(tmp_path: Path) -> None:
     assert load_config(write(tmp_path)).email.header_image == "email-gift.png"
+
+
+def test_header_image_is_a_stripped_string_not_checked_on_disk(tmp_path: Path) -> None:
     ini = Path(write(tmp_path))
-    ini.write_text(ini.read_text().replace("template=hi", "template=hi\nheader image=nope.png"))
-    with pytest.raises(ConfigError, match="header image"):
-        load_config(str(ini))
+    extra = "template=hi\nheader image= private/nope.png "
+    ini.write_text(ini.read_text().replace("template=hi", extra))
+    assert load_config(str(ini)).email.header_image == "private/nope.png"

@@ -75,7 +75,7 @@ def seed_draw(
 ) -> int:
     conn: sqlite3.Connection = store.connect(str(db))
     try:
-        draw_id = store.save_draw(conn, name, players, assignments, T0)
+        draw_id = store.save_draw(conn, name, players, assignments, T0, "email-gift.png")
         for p in extra or []:
             with conn:
                 conn.execute(

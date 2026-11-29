@@ -38,6 +38,7 @@ def world(conn: sqlite3.Connection) -> dict[str, int]:
         [ALICE, BOB, CAROL],
         {ALICE: {BOB}, BOB: {CAROL}, CAROL: {ALICE}},
         T0,
+        "email-gift.png",
     )
     with conn:
         conn.execute("INSERT INTO person (email, name) VALUES (?, ?)", (DAVE.email, DAVE.name))

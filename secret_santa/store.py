@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS person (
 CREATE TABLE IF NOT EXISTS draw (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    header_image TEXT
 );
 CREATE TABLE IF NOT EXISTS participant (
     draw_id INTEGER NOT NULL REFERENCES draw(id),
@@ -174,6 +175,10 @@ def connect(path: str) -> sqlite3.Connection:
         columns = {r["name"] for r in conn.execute("PRAGMA table_info(person)")}
         if "session_epoch" not in columns:
             conn.execute("ALTER TABLE person ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0")
+        # Databases created before the header image was saved with the draw.
+        columns = {r["name"] for r in conn.execute("PRAGMA table_info(draw)")}
+        if "header_image" not in columns:
+            conn.execute("ALTER TABLE draw ADD COLUMN header_image TEXT")
     return conn
 
 
@@ -218,12 +223,14 @@ def save_draw(
     players: Iterable[Player],
     assignments: Mapping[Player, Iterable[Player]],
     now: datetime,
+    header_image: str,
 ) -> int:
     """Persist a draw, its participants and assignments in a single transaction."""
     with conn:
         try:
             cur = conn.execute(
-                "INSERT INTO draw (name, created_at) VALUES (?, ?)", (name, _ts(now))
+                "INSERT INTO draw (name, created_at, header_image) VALUES (?, ?, ?)",
+                (name, _ts(now), header_image),
             )
         except sqlite3.IntegrityError:
             raise DuplicateDrawError(name) from None
@@ -254,6 +261,12 @@ def save_draw(
 def draw_name_exists(conn: sqlite3.Connection, name: str) -> bool:
     row = conn.execute("SELECT 1 FROM draw WHERE name = ?", (name,)).fetchone()
     return row is not None
+
+
+def draw_header_image(conn: sqlite3.Connection, draw_name: str) -> str | None:
+    """The header image saved with the draw (None for draws saved before it was stored)."""
+    row = conn.execute("SELECT header_image FROM draw WHERE name = ?", (draw_name,)).fetchone()
+    return None if row is None else row["header_image"]
 
 
 def get_draw(conn: sqlite3.Connection, draw_id: int) -> Draw | None:
