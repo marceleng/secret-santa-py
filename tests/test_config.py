@@ -95,3 +95,11 @@ def test_missing_required_key(tmp_path: Path) -> None:
     ini.write_text("[SMTP Server]\ndomain=a\nport=1\n[Email Template]\nsubject=s\n")
     with pytest.raises(ConfigError):
         load_config(str(ini), environ={})
+
+
+def test_header_image_defaults_to_the_gift_and_must_exist(tmp_path: Path) -> None:
+    assert load_config(write(tmp_path)).email.header_image == "email-gift.png"
+    ini = Path(write(tmp_path))
+    ini.write_text(ini.read_text().replace("template=hi", "template=hi\nheader image=nope.png"))
+    with pytest.raises(ConfigError, match="header image"):
+        load_config(str(ini))
