@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import main as cli
-from secret_santa import store
+from secret_santa import emails, store
 from secret_santa.mailer import Contact, MailerSettings
 from secret_santa.secret_santa.player import Player
 
@@ -23,9 +23,21 @@ SENDER = Contact("Santa", "santa@example.com")
 BODY = "{santa} -> {recipient} at {url}"
 
 
-def run(db: Path, name: str | None, dry: bool = False) -> None:
+real_check_header_image_served = cli.check_header_image_served  # before the fixture patches it
+
+
+@pytest.fixture(autouse=True)
+def header_image_served():
+    """No network in tests: the served-image check is replaced by a mock."""
+    with patch("main.check_header_image_served") as check:
+        yield check
+
+
+def run(db: Path, name: str | None, dry: bool = False,
+        header_image: str = "email-gift.png") -> None:
     cli.main(PLAYERS, set(), 1, SETTINGS, "Subject", BODY, SENDER, dry,
-             base_url="https://santa.example.com", db_path=str(db), draw_name=name)
+             base_url="https://santa.example.com", db_path=str(db), draw_name=name,
+             header_image=header_image)
 
 
 def test_saves_draw_then_sends_with_url(tmp_path: Path) -> None:
@@ -308,6 +320,7 @@ def test_script_prints_the_exact_resend_command_with_draw_name_and_db(
     # Real run through the script, with the SMTP connection faked.
     with patch.object(sys, "argv", argv), patch("getpass.getpass", return_value="pw"), \
             patch("secret_santa.mailer.smtplib.SMTP_SSL") as smtp_ssl, \
+            patch("urllib.request.urlopen", return_value=_served(200, "image/png")), \
             pytest.raises(smtplib.SMTPServerDisconnected):
         smtp_ssl.return_value.send_message.side_effect = boom
         runpy.run_path(str(Path(cli.__file__)), run_name="__main__")
@@ -383,7 +396,7 @@ class TestResendIdentity:
         ordered = sorted(legacy, key=lambda p: p.email)
         store.save_draw(conn, "Noel", legacy,
                         {a: {b} for a, b in zip(ordered, ordered[1:] + ordered[:1], strict=True)},
-                        datetime.now(timezone.utc))
+                        datetime.now(timezone.utc), "email-gift.png")
         conn.close()
         with patch("main.Mailer") as mailer_cls:
             with pytest.raises(ValueError, match="several participants named 'Bob'"):
@@ -520,3 +533,107 @@ def test_script_refuses_to_send_with_the_default_base_url(tmp_path: Path) -> Non
     mailer_cls.assert_not_called()
     assert "own machine" in str(exit_info.value)
     assert not db.exists()
+
+
+class TestHeaderImage:
+    def sent(self, mailer_cls: MagicMock) -> list[str]:
+        send = mailer_cls.return_value.__enter__.return_value.send_email
+        return [c.kwargs["html"] for c in send.call_args_list]
+
+    def resend(self, db: Path, header_image: str) -> None:
+        cli.main(PLAYERS, set(), 1, SETTINGS, "Subject", BODY, SENDER, False,
+                 base_url="https://santa.example.com", db_path=str(db), draw_name="Noel",
+                 resend=True, header_image=header_image)
+
+    def test_draw_sends_and_stores_the_configured_image(
+        self, tmp_path: Path, header_image_served: MagicMock
+    ) -> None:
+        db = tmp_path / "d.db"
+        with patch("main.Mailer") as mailer_cls:
+            run(db, "Noel", header_image="email-sprig.png")
+        htmls = self.sent(mailer_cls)
+        assert len(htmls) == 4
+        assert all("https://santa.example.com/static/img/email-sprig.png" in h for h in htmls)
+        conn = store.connect(str(db))
+        assert store.draw_header_image(conn, "Noel") == "email-sprig.png"
+        conn.close()
+        header_image_served.assert_called_once()
+        assert header_image_served.call_args.args[1].name == "email-sprig.png"
+
+    def test_resend_uses_the_stored_image_not_the_configured_one(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        db = tmp_path / "d.db"
+        with patch("main.Mailer"):
+            run(db, "Noel", header_image="email-sprig.png")
+        capsys.readouterr()
+        with patch("main.Mailer") as mailer_cls:
+            self.resend(db, "email-gift.png")
+        assert all("img/email-sprig.png" in h for h in self.sent(mailer_cls))
+        out = capsys.readouterr().out
+        assert "email-sprig.png" in out and "email-gift.png" in out
+
+    def test_resend_of_a_draw_without_stored_image_uses_the_default(self, tmp_path: Path) -> None:
+        db = tmp_path / "d.db"
+        with patch("main.Mailer"):
+            run(db, "Noel", header_image="email-sprig.png")
+        conn = store.connect(str(db))
+        with conn:
+            conn.execute("UPDATE draw SET header_image = NULL")
+        conn.close()
+        with patch("main.Mailer") as mailer_cls:
+            self.resend(db, "email-sprig.png")
+        assert all("img/email-gift.png" in h for h in self.sent(mailer_cls))
+
+    def test_unserved_image_aborts_before_saving_or_sending(
+        self, tmp_path: Path, header_image_served: MagicMock
+    ) -> None:
+        db = tmp_path / "d.db"
+        header_image_served.side_effect = ValueError("not served")
+        with patch("main.Mailer") as mailer_cls, pytest.raises(ValueError, match="not served"):
+            run(db, "Noel")
+        assert draws(db) == 0
+        mailer_cls.assert_not_called()
+
+    def test_invalid_image_aborts_before_saving(self, tmp_path: Path) -> None:
+        db = tmp_path / "d.db"
+        with patch("main.Mailer") as mailer_cls, pytest.raises(ValueError, match="header image"):
+            run(db, "Noel", header_image="../../../etc/passwd")
+        assert draws(db) == 0
+        mailer_cls.assert_not_called()
+
+    def test_dry_run_prints_the_image(self, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+                                      header_image_served: MagicMock) -> None:
+        run(tmp_path / "d.db", None, dry=True, header_image="email-sprig.png")
+        assert "Header image: email-sprig.png" in capsys.readouterr().out
+        header_image_served.assert_not_called()
+
+
+def image(name: str) -> emails.HeaderImage:
+    return emails.HeaderImage(name, 188, 100)
+
+
+def _served(status: int, content_type: str) -> MagicMock:
+    response = MagicMock(status=status)
+    response.headers = {"Content-Type": content_type}
+    response.__enter__.return_value = response
+    return response
+
+
+def test_served_check_requests_the_encoded_url_and_accepts_a_png() -> None:
+    with patch("urllib.request.urlopen", return_value=_served(200, "image/png")) as urlopen:
+        real_check_header_image_served("https://s.example.com/", image("a b#.png"))
+    assert urlopen.call_args.args[0] == "https://s.example.com/static/img/a%20b%23.png"
+
+
+@pytest.mark.parametrize("status, content_type", [(200, "text/html"), (404, "image/png")])
+def test_served_check_refuses_a_non_png_response(status: int, content_type: str) -> None:
+    with patch("urllib.request.urlopen", return_value=_served(status, content_type)), \
+            pytest.raises(ValueError, match="not served as a PNG"):
+        real_check_header_image_served("https://s.example.com", image("a.png"))
+
+
+def test_served_check_refuses_an_unreachable_server() -> None:
+    with patch("urllib.request.urlopen", side_effect=OSError("boom")), \
+            pytest.raises(ValueError, match="cannot be fetched"):
+        real_check_header_image_served("https://s.example.com", image("a.png"))

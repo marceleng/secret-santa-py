@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from getpass import getpass
+import urllib.request
 from urllib.parse import urlsplit
 
 from optparse import OptionParser
@@ -205,10 +206,26 @@ def report_unsent(messages: list[tuple[Contact, emails.RenderedEmail]], sent: li
         print('  ' + shlex.join(rerun_command + only_args))
 
 
+def check_header_image_served(base_url: str, header: emails.HeaderImage) -> None:
+    """The email links to the image on the web server: make sure it is really there."""
+    url = f"{base_url.rstrip('/')}/static/{emails.header_image_path(header.name)}"
+    try:
+        with urllib.request.urlopen(url, timeout=10) as response:
+            status = response.status
+            content_type = response.headers.get("Content-Type", "")
+    except OSError as exc:  # URLError, HTTPError, timeouts
+        raise emails.HeaderImageError(
+            f"header image {url} cannot be fetched ({exc}): deploy it on the web server") from exc
+    if status != 200 or not content_type.startswith("image/png"):
+        raise emails.HeaderImageError(f"header image {url} is not served as a PNG (status {status}, "
+                         f"Content-Type '{content_type}'): deploy it on the web server")
+
+
 def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumber: int, mailer_settings: MailerSettings,
          email_subject: str, email_body_template: str, src_contact: Contact, dry: bool,
          base_url: str = "", db_path: str | None = None, draw_name: str | None = None,
-         resend: bool = False, only: set[str] | None = None, rerun_command: list[str] | None = None):
+         resend: bool = False, only: set[str] | None = None, rerun_command: list[str] | None = None,
+         header_image: str = emails.DEFAULT_HEADER_IMAGE):
     check_players(players)
     if (resend or not dry) and (not draw_name or not db_path):
         raise ValueError("draw_name and db_path are required unless dry")
@@ -219,6 +236,18 @@ def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumb
         assert draw_name and db_path
         assignments = load_saved_draw(db_path, draw_name, players)
         corrections = plan_email_corrections(db_path, draw_name, players)
+        conn = store.connect(db_path)
+        try:
+            stored_image = store.draw_header_image(conn, draw_name)
+        finally:
+            conn.close()
+        # A resend reuses the image the draw was saved with, whatever the configuration says.
+        if stored_image is None:
+            stored_image = emails.DEFAULT_HEADER_IMAGE
+        if stored_image != header_image:
+            print(f"Using the header image saved with the draw, '{stored_image}' "
+                  f"(not '{header_image}' from the configuration).")
+        header_image = stored_image
         if only and (unknown := only - {p.name for p in assignments}):
             raise ValueError(f"unknown players in the draw: {', '.join(sorted(unknown))}")
     else:
@@ -235,6 +264,8 @@ def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumb
         assignments = dict(graph.assignments)
         corrections = []
 
+    header = emails.load_header_image(header_image)
+
     # Everything that can fail is done BEFORE the draw is saved, so a failure never leaves a
     # draw in the database that nobody was told about: render every message, then log in to SMTP.
     messages = [
@@ -242,11 +273,12 @@ def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumb
          emails.render_draw_email(text_template=email_body_template, subject=email_subject,
                                   santa=src.name,
                                   recipient=emails.join_names(sorted(r.name for r in dsts)),
-                                  base_url=base_url))
+                                  base_url=base_url, header=header))
         for src, dsts in assignments.items()
         if only is None or src.name in only]
 
     if dry:
+        print(f'Header image: {header.name}')
         for correction in corrections:
             print(correction.describe(dry=True))
         for dst_contact, rendered in messages:
@@ -256,6 +288,7 @@ def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumb
 
     if rerun_command is None:
         rerun_command = ['python', 'main.py', '--resend']
+    check_header_image_served(base_url, header)
     sent: list[str] = []
     refused: list[str] = []
     in_flight: str | None = None
@@ -275,7 +308,7 @@ def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumb
                 conn = store.connect(db_path)
                 try:
                     store.save_draw(conn, draw_name, players, assignments,
-                                    datetime.now(timezone.utc))
+                                    datetime.now(timezone.utc), header_image)
                 finally:
                     conn.close()
                 saved = True
@@ -408,6 +441,8 @@ if __name__ == '__main__':
              config.email.subject, config.email.template, src_contact, dry,
              base_url=config.web.base_url, db_path=db_path, draw_name=options.draw_name,
              resend=options.resend, only=set(options.only) if options.only else None,
-             rerun_command=rerun_command)
+             rerun_command=rerun_command, header_image=config.email.header_image)
     except store.DuplicateDrawError:
         sys.exit(f"Error: a draw named '{options.draw_name}' already exists. Nothing was sent.")
+    except emails.HeaderImageError as exc:
+        sys.exit(f"Error: {exc}. Nothing was sent.")

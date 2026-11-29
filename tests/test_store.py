@@ -23,7 +23,8 @@ def test_connect_pragmas(conn: sqlite3.Connection) -> None:
 
 def test_save_draw_stores_everything(conn: sqlite3.Connection) -> None:
     draw_id = store.save_draw(
-        conn, "Noel", [ALICE, BOB, CAROL], {ALICE: {BOB, CAROL}, BOB: {ALICE}}, T0
+        conn, "Noel", [ALICE, BOB, CAROL], {ALICE: {BOB, CAROL}, BOB: {ALICE}}, T0,
+        "email-gift.png",
     )
     alice = store.get_person_by_email(conn, ALICE.email)
     assert alice is not None
@@ -34,10 +35,10 @@ def test_save_draw_stores_everything(conn: sqlite3.Connection) -> None:
 
 
 def test_duplicate_draw_refused_and_db_untouched(conn: sqlite3.Connection) -> None:
-    store.save_draw(conn, "Noel", [ALICE, BOB], {ALICE: {BOB}}, T0)
+    store.save_draw(conn, "Noel", [ALICE, BOB], {ALICE: {BOB}}, T0, "email-gift.png")
     before = [count(conn, t) for t in ("person", "draw", "participant", "assignment")]
     with pytest.raises(store.DuplicateDrawError):
-        store.save_draw(conn, "Noel", [ALICE, CAROL], {ALICE: {CAROL}}, later(5))
+        store.save_draw(conn, "Noel", [ALICE, CAROL], {ALICE: {CAROL}}, later(5), "email-gift.png")
     after = [count(conn, t) for t in ("person", "draw", "participant", "assignment")]
     assert before == after
 
@@ -45,16 +46,16 @@ def test_duplicate_draw_refused_and_db_untouched(conn: sqlite3.Connection) -> No
 def test_save_draw_is_atomic_on_failure(conn: sqlite3.Connection) -> None:
     stranger = Player("Stranger", "s@example.com")
     with pytest.raises(KeyError):  # assignment refers to a player that is not in the draw
-        store.save_draw(conn, "Broken", [ALICE, BOB], {ALICE: {stranger}}, T0)
+        store.save_draw(conn, "Broken", [ALICE, BOB], {ALICE: {stranger}}, T0, "email-gift.png")
     assert count(conn, "draw") == 0
     assert count(conn, "person") == 0
     assert count(conn, "participant") == 0
 
 
 def test_email_upsert_is_case_insensitive_and_updates_name(conn: sqlite3.Connection) -> None:
-    store.save_draw(conn, "One", [ALICE, BOB], {ALICE: {BOB}}, T0)
+    store.save_draw(conn, "One", [ALICE, BOB], {ALICE: {BOB}}, T0, "email-gift.png")
     renamed = Player("Alice Martin", "ALICE@Example.com")
-    store.save_draw(conn, "Two", [renamed, CAROL], {renamed: {CAROL}}, later(1))
+    store.save_draw(conn, "Two", [renamed, CAROL], {renamed: {CAROL}}, later(1), "email-gift.png")
     assert count(conn, "person") == 3
     person = store.get_person_by_email(conn, "alice@EXAMPLE.com")
     assert person is not None
@@ -105,7 +106,7 @@ def test_naive_datetime_rejected(conn: sqlite3.Connection) -> None:
     from datetime import datetime
 
     with pytest.raises(ValueError):
-        store.save_draw(conn, "X", [ALICE], {}, datetime(2026, 1, 1))
+        store.save_draw(conn, "X", [ALICE], {}, datetime(2026, 1, 1), "email-gift.png")
 
 
 def test_consume_token_retires_the_persons_other_tokens(
@@ -170,7 +171,8 @@ def test_database_and_sidecars_are_private_even_with_a_permissive_umask(tmp_path
     try:
         path = tmp_path / "private.db"
         conn = store.connect(str(path))
-        store.save_draw(conn, "Noel", [ALICE], {}, T0)  # a write: WAL and SHM now exist
+        # a write: WAL and SHM now exist
+        store.save_draw(conn, "Noel", [ALICE], {}, T0, "email-gift.png")
         modes = _modes(path)
         assert set(modes) == {"private.db", "private.db-wal", "private.db-shm"}
         assert set(modes.values()) == {0o600}
@@ -184,7 +186,7 @@ def test_existing_permissive_database_and_sidecars_are_tightened(tmp_path: Path)
     try:
         path = tmp_path / "old.db"
         keep = store.connect(str(path))  # keeps the sidecars alive
-        store.save_draw(keep, "Noel", [ALICE], {}, T0)
+        store.save_draw(keep, "Noel", [ALICE], {}, T0, "email-gift.png")
         for p in (path, Path(f"{path}-wal"), Path(f"{path}-shm")):
             p.chmod(0o644)
         other = store.connect(str(path))
@@ -232,3 +234,23 @@ def test_change_person_emails_conflict_changes_nothing(
         )
     bob = store.get_person(conn, world["Bob"])
     assert bob is not None and bob.email == "bob@example.com" and bob.session_epoch == 0
+
+
+def test_connect_adds_header_image_to_an_existing_draw_table(tmp_path: Path) -> None:
+    path = str(tmp_path / "old.db")
+    old = sqlite3.connect(path)
+    old.executescript(
+        "CREATE TABLE draw (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,"
+        " created_at TEXT NOT NULL);"
+        "INSERT INTO draw (name, created_at) VALUES ('Old', '2025-12-01T10:00:00+00:00');"
+    )
+    old.close()
+    conn = store.connect(path)
+    try:
+        assert store.draw_header_image(conn, "Old") is None
+        store.save_draw(conn, "New", [ALICE], {}, T0, "email-sprig.png")
+        assert store.draw_header_image(conn, "New") == "email-sprig.png"
+        assert store.draw_header_image(conn, "Missing") is None
+        store.connect(path).close()  # idempotent
+    finally:
+        conn.close()

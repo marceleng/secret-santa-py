@@ -89,15 +89,18 @@ key in `/opt/secret-santa/.ssh/` or an HTTPS access token.
 `.pyc` files). The venv uses Ubuntu's Python 3.12.
 
 Custom email header image: the `private/` image directory is git-ignored, so copy the
-PNG yourself (it survives `git pull`):
+PNG yourself (it survives `git pull`). Static files are public, so give it an unguessable
+name (`python -c "import secrets; print(secrets.token_urlsafe(16))"`) and set
+`header image=private/<random-name>.png` in the config:
 
 ```sh
-sudo install -D -o santa -g santa -m 644 email-santa.png \
-    /opt/secret-santa/app/secret_santa/web/static/img/private/email-santa.png
+sudo install -D -o santa -g santa -m 644 header.png \
+    /opt/secret-santa/app/secret_santa/web/static/img/private/<random-name>.png
 ```
 
-The app refuses to start if `header image` in the config names a file that is not
-there.
+The app does not need the image to start. Instead, `main.py` checks over HTTP that the
+image is served by the web app before it sends a draw, and refuses to send otherwise.
+A resend reuses the image saved with the draw.
 
 ## 4. Configuration
 
