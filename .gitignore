@@ -139,7 +139,6 @@ dmypy.json
 draw.json
 
 # Web app
-/secret_santa/web/static/img/private/
 *.db
 *.db-wal
 *.db-shm

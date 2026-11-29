@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import re
-import struct
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup, escape
-
-from secret_santa.config import DEFAULT_HEADER_IMAGE, IMG_DIR
 
 # Neutral opener for the text part: pushes the recipient's name further back in previews
 # built from text/plain. It does not hide it from long previews; the HTML preheader does that.
@@ -44,25 +41,6 @@ def _static(base_url: str) -> str:
     return f"{base_url.rstrip('/')}/static"
 
 
-HEADER_WIDTH = 188  # CSS px; the PNGs are 2x
-
-
-@dataclass(frozen=True)
-class HeaderImage:
-    src: str
-    width: int
-    height: int
-
-
-def _header(base_url: str, image: str) -> HeaderImage:
-    """Outlook ignores height:auto, so the img needs the height that keeps the PNG's ratio."""
-    with open(IMG_DIR / image, "rb") as f:
-        width, height = struct.unpack(">II", f.read(24)[16:24])  # PNG IHDR
-    return HeaderImage(
-        f"{_static(base_url)}/img/{image}", HEADER_WIDTH, round(HEADER_WIDTH * height / width)
-    )
-
-
 def render_draw_email(
     *,
     text_template: str,
@@ -70,14 +48,12 @@ def render_draw_email(
     santa: str,
     recipient: str,
     base_url: str,
-    header_image: str = DEFAULT_HEADER_IMAGE,
 ) -> RenderedEmail:
     """Text and HTML both come from the configured template (existing configs keep working)."""
     letter = text_template.format(santa=santa, recipient=recipient, url=base_url)
     html = _ENV.get_template("draw.html").render(
         url=base_url,
         static=_static(base_url),
-        header=_header(base_url, header_image),
         text_paragraphs=[
             _html_paragraph(p.strip(), base_url) for p in letter.split("\n\n") if p.strip()
         ],
@@ -105,7 +81,6 @@ def render_magic_link_email(
         "link": link,
         "minutes": valid_minutes,
         "static": _static(base_url),
-        "header": _header(base_url, DEFAULT_HEADER_IMAGE),
     }
     return RenderedEmail(
         subject="Ton lien de connexion Secret Santa",

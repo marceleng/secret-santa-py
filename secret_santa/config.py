@@ -12,9 +12,6 @@ from configobj import ConfigObj
 SMTP_PASSWORD_ENV = "SMTP_PASSWORD"
 DEFAULT_DB = "secret_santa.db"
 DEFAULT_BASE_URL = "http://localhost:5000"
-DEFAULT_HEADER_IMAGE = "email-gift.png"
-# Email images are served by the web app, so they must live in its static folder.
-IMG_DIR = Path(__file__).parent / "web" / "static" / "img"
 
 
 class ConfigError(Exception):
@@ -36,8 +33,6 @@ class EmailConfig:
     sender_name: str
     sender_email: str
     template: str
-    # PNG under web/static/img/ shown at the top of the draw email.
-    header_image: str = DEFAULT_HEADER_IMAGE
 
 
 @dataclass(frozen=True)
@@ -102,12 +97,6 @@ def load_config(path: str, environ: Mapping[str, str] | None = None) -> AppConfi
     if login is None and password:
         login = sender_email
 
-    header_image = _text(email, "Email Template", "header image", DEFAULT_HEADER_IMAGE).strip()
-    if not header_image.endswith(".png") or not (IMG_DIR / header_image).is_file():
-        raise ConfigError(
-            f"[Email Template] header image must be a PNG file in {IMG_DIR}: '{header_image}'"
-        )
-
     # A relative database path is relative to the configuration file, not to the cwd.
     db = Path(_text(web, "Web", "db", DEFAULT_DB))
     if not db.is_absolute():
@@ -125,7 +114,6 @@ def load_config(path: str, environ: Mapping[str, str] | None = None) -> AppConfi
             sender_name=_key(email, "Email Template", "sender name"),
             sender_email=sender_email,
             template=_key(email, "Email Template", "email template"),
-            header_image=header_image,
         ),
         web=WebConfig(
             base_url=_text(web, "Web", "base_url", DEFAULT_BASE_URL).rstrip("/"),

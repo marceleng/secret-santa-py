@@ -108,13 +108,3 @@ def test_mailer_adds_html_alternative(monkeypatch) -> None:  # type: ignore[no-u
         sent[0].is_multipart() and sent[0].get_body(("html",)).get_content().strip() == "<p>h</p>"
     )
     assert not sent[1].is_multipart()
-
-
-def test_draw_email_header_image_is_configurable_and_keeps_its_ratio() -> None:
-    # sprig is 400x134 (2x): rendered 188 wide, height follows the ratio.
-    mail = render_draw_email(
-        text_template="x", subject="S", santa="A", recipient="B",
-        base_url="https://s.example.com", header_image="email-sprig.png",
-    )
-    src = 'src="https://s.example.com/static/img/email-sprig.png"'
-    assert f'{src} width="188" height="63"' in mail.html
