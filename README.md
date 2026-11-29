@@ -39,10 +39,6 @@ un répertoire non lisible par les autres utilisateurs (`chmod 700`).
 Changement incompatible : `--draw-file` / `draw.json` (et l'ancien `--logfile`) sont remplacés par
 `--db` / `--draw-name`. Un `draw.json` existant n'est pas importé.
 
-## Production
-
-See [docs/deploy-ubuntu.md](docs/deploy-ubuntu.md) (Ubuntu 24.04, nginx, Let's Encrypt, systemd).
-
 ## Développement
 
 Run the web app locally (plain http, so cookies must not be `Secure`):

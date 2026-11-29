@@ -13,7 +13,6 @@ from urllib.parse import urlsplit
 from optparse import OptionParser
 
 from secret_santa import emails, store
-from secret_santa.config import DEFAULT_HEADER_IMAGE
 from secret_santa.mailer import Mailer, Contact, MailerSettings, validate_email_address
 from secret_santa.secret_santa.gift_graph import NGiftGraph
 from secret_santa.secret_santa.incompatibility import Incompatibility
@@ -209,8 +208,7 @@ def report_unsent(messages: list[tuple[Contact, emails.RenderedEmail]], sent: li
 def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumber: int, mailer_settings: MailerSettings,
          email_subject: str, email_body_template: str, src_contact: Contact, dry: bool,
          base_url: str = "", db_path: str | None = None, draw_name: str | None = None,
-         resend: bool = False, only: set[str] | None = None, rerun_command: list[str] | None = None,
-         header_image: str = DEFAULT_HEADER_IMAGE):
+         resend: bool = False, only: set[str] | None = None, rerun_command: list[str] | None = None):
     check_players(players)
     if (resend or not dry) and (not draw_name or not db_path):
         raise ValueError("draw_name and db_path are required unless dry")
@@ -244,7 +242,7 @@ def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumb
          emails.render_draw_email(text_template=email_body_template, subject=email_subject,
                                   santa=src.name,
                                   recipient=emails.join_names(sorted(r.name for r in dsts)),
-                                  base_url=base_url, header_image=header_image))
+                                  base_url=base_url))
         for src, dsts in assignments.items()
         if only is None or src.name in only]
 
@@ -410,6 +408,6 @@ if __name__ == '__main__':
              config.email.subject, config.email.template, src_contact, dry,
              base_url=config.web.base_url, db_path=db_path, draw_name=options.draw_name,
              resend=options.resend, only=set(options.only) if options.only else None,
-             rerun_command=rerun_command, header_image=config.email.header_image)
+             rerun_command=rerun_command)
     except store.DuplicateDrawError:
         sys.exit(f"Error: a draw named '{options.draw_name}' already exists. Nothing was sent.")
