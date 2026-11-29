@@ -247,7 +247,9 @@ Now edit the file again: in the block that has `listen 443 ssl`, replace
     }
 
     # Login links carry a live token (valid 30 minutes): keep them out of the logs.
-    location /login/ {
+    # A regex, not `location /login/`: that prefix form makes nginx 301 /login to
+    # /login/, which the app does not serve.
+    location ~ ^/login/. {
         access_log off;
         proxy_pass http://127.0.0.1:8000;
         proxy_set_header Host $host;
