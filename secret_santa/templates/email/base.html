@@ -23,8 +23,9 @@
 }
 </style>
 {#- Older Outlooks only try the first font of a stack and fall back to Times New Roman.
-    Word handles element selectors and single classes, not * or a second class. #}
-<!--[if mso]><style>body, table, td, div, p, a, span { font-family: 'Segoe UI', Arial, sans-serif !important; } h1, .e-serif { font-family: Georgia, serif !important; }</style><![endif]-->
+    Word handles element selectors and single classes, not * or a second class. No span: the
+    wordmark's spans must inherit Georgia from td.e-serif. #}
+<!--[if mso]><style>body, table, td, div, p, a { font-family: 'Segoe UI', Arial, sans-serif !important; } h1, .e-serif { font-family: Georgia, serif !important; }</style><![endif]-->
 </head>
 <body class="e-paper" style="margin:0;padding:0;background-color:{{ s.paper }};-webkit-text-size-adjust:100%;">
 {% if preheader is defined %}

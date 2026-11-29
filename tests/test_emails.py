@@ -12,7 +12,9 @@ def test_draw_email_text_comes_from_config_template_and_html_is_escaped() -> Non
         recipient="Bob & Co",
         base_url="https://s.example.com",
     )
-    assert mail.text == "Ton tirage Secret Santa est prêt.\n\nDear <Al>, give to Bob & Co.\n\nSee https://s.example.com"
+    assert mail.text == (
+        "Ton tirage Secret Santa est prêt.\n\nDear <Al>, give to Bob & Co.\n\nSee https://s.example.com"
+    )
     assert "&lt;Al&gt;" in mail.html and "Bob &amp; Co" in mail.html
     assert "https://s.example.com/static/img/email-gift.png" in mail.html
     assert "#A4243B" in mail.html and "<table" in mail.html
@@ -42,7 +44,8 @@ def test_draw_email_html_keeps_french_punctuation_attached_and_styles_the_link()
     )
     assert "secret\u00a0!" in mail.html and "Ici\u00a0:" in mail.html
     assert '<a class="e-link" href="https://s.example.com" style="color:#A4243B;">' in mail.html
-    assert mail.text.endswith("Garde le secret !\n\nIci : https://s.example.com")  # text part untouched
+    # The text part is untouched.
+    assert mail.text.endswith("Garde le secret !\n\nIci : https://s.example.com")
 
 
 def test_draw_email_preheader_is_hidden_and_does_not_name_the_recipient() -> None:
@@ -58,8 +61,7 @@ def test_draw_email_preheader_is_hidden_and_does_not_name_the_recipient() -> Non
     assert start < mail.html.index("<h1")
     assert "Ton tirage Secret Santa est prêt" in preheader
     assert "Bob" in mail.html and "Bob" not in preheader and "Alice" not in preheader
-    # Text-part previews stop at a neutral opener too.
-    assert mail.text.index("Bob") > mail.text.index("prêt.\n\n")
+    assert mail.text.startswith("Ton tirage Secret Santa est prêt.\n\n")
     # Filler stops inbox previews from reading on into the letter, which names the recipient.
     assert preheader.count("&zwnj;") >= 100
 

@@ -10,8 +10,8 @@ from pathlib import Path
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from markupsafe import Markup, escape
 
-# Neutral opener for the text part: clients that preview the text/plain alternative
-# stop here instead of reaching the letter, which names the recipient.
+# Neutral opener for the text part: pushes the recipient's name further back in previews
+# built from text/plain. It does not hide it from long previews; the HTML preheader does that.
 TEXT_OPENER = "Ton tirage Secret Santa est prêt.\n\n"
 
 _ENV = Environment(
@@ -54,16 +54,22 @@ def render_draw_email(
     html = _ENV.get_template("draw.html").render(
         url=base_url,
         static=_static(base_url),
-        text_paragraphs=[_html_paragraph(p.strip(), base_url) for p in letter.split("\n\n") if p.strip()],
+        text_paragraphs=[
+            _html_paragraph(p.strip(), base_url) for p in letter.split("\n\n") if p.strip()
+        ],
     )
     return RenderedEmail(subject=subject, text=TEXT_OPENER + letter, html=html)
 
 
 def _html_paragraph(paragraph: str, url: str) -> Markup:
-    """Escape, keep French ! ? : ; » off the start of a line, and style the app link like the site's."""
+    """Escape, keep French ! ? : ; » off line starts, and style the app link like the site's."""
     html = re.sub(r" (?=[!?:;»])", "\u00a0", str(escape(paragraph)))
-    link, berry = str(escape(url)), _ENV.get_template("_style.html").module.berry
-    html = html.replace(link, f'<a class="e-link" href="{link}" style="color:{berry};">{link}</a>')
+    if url:  # an empty url (dry runs) would match between every character
+        link = str(escape(url))
+        # The template module sets its names via __dict__, which is the typed way in for mypy.
+        berry = _ENV.get_template("_style.html").module.__dict__["berry"]
+        anchor = f'<a class="e-link" href="{link}" style="color:{berry};">{link}</a>'
+        html = html.replace(link, anchor)
     return Markup(html)
 
 
