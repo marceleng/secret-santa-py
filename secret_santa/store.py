@@ -214,6 +214,7 @@ def _refuse_newer(found: int) -> None:
 def migrate(conn: sqlite3.Connection) -> None:
     """Bring the database to `SCHEMA_VERSION`, once, however many connections race for it.
 
+    The connection must not be inside a transaction (setting `isolation_level` would commit it).
     The common case (already up to date) is a single pragma read: no write, no lock. Otherwise
     the migration takes the write lock with BEGIN IMMEDIATE (other connections wait for it,
     up to the connection's busy timeout), re-reads the version under the lock because another
@@ -221,6 +222,7 @@ def migrate(conn: sqlite3.Connection) -> None:
     one transaction. SQLite DDL and `PRAGMA user_version` are transactional, so a failure leaves
     the database at its old version. The connection's isolation level is restored afterwards.
     """
+    assert not conn.in_transaction, "migrate() would commit the open transaction"
     version = _user_version(conn)
     _refuse_newer(version)
     if version == SCHEMA_VERSION:
@@ -250,6 +252,9 @@ def connect(path: str) -> sqlite3.Connection:
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys=ON")
+        # Persistent: a no-op once the database is in WAL mode. Switching to it takes an exclusive
+        # lock without waiting for the busy timeout, so on a brand-new database two workers
+        # starting together can fail with "database is locked"; systemd restarts the loser.
         conn.execute("PRAGMA journal_mode=WAL")
         migrate(conn)
     except BaseException:

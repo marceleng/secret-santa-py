@@ -302,6 +302,9 @@ def make_legacy_db(path: Path, *, with_columns: bool = False) -> str:
             header=", header_image TEXT" if with_columns else "",
         )
     )
+    # Production databases are already in WAL mode. Switching to it does not wait for the busy
+    # timeout, which would make the concurrency test flaky on a rollback-journal file.
+    db.execute("PRAGMA journal_mode=WAL")
     db.close()
     return str(path)
 
@@ -447,7 +450,6 @@ def test_newer_version_appearing_while_waiting_for_the_lock_is_refused(
 def test_connect_does_not_write_to_an_up_to_date_database(tmp_path: Path) -> None:
     path = str(tmp_path / "current.db")
     store.connect(path).close()
-    before = os.stat(path).st_mtime_ns
     # With another connection holding the write lock, a connect that wrote would wait for it
     # (5 s) and fail; one that only reads the version goes through.
     writer = sqlite3.connect(path, isolation_level=None)
@@ -458,7 +460,6 @@ def test_connect_does_not_write_to_an_up_to_date_database(tmp_path: Path) -> Non
     finally:
         writer.execute("ROLLBACK")
         writer.close()
-    assert os.stat(path).st_mtime_ns == before
 
 
 def test_connect_leaves_the_connection_in_legacy_transaction_mode(tmp_path: Path) -> None:

@@ -35,7 +35,8 @@ answers:
   length). `store.migrate` applies the pending entries under `BEGIN IMMEDIATE`, first from
   `create_app` at startup (a failing or too-new database stops the worker from booting), else
   from the first connection that finds the database behind. Every other connection, i.e. every
-  web request and CLI call, only reads `PRAGMA user_version`: no write, no lock. Never edit an
+  web request and CLI call, only reads `PRAGMA user_version`: no write, no lock (once the
+  database is in WAL mode, which the first connection sets for good). Never edit an
   entry once it has been released.
 - **Database schema: how it runs.** Python's `sqlite3` does not open a transaction for DDL or
   `PRAGMA`, and `executescript` commits first: `with conn:` does **not** make a
