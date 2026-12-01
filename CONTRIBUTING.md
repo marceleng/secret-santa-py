@@ -3,50 +3,77 @@
 ## The service is live
 
 A production instance runs real draws (see `docs/deploy-ubuntu.md`). Its database holds
-assignments, wishlists and claims that cannot be recreated, and people hold links from emails
-already sent. **Every change must be safe to deploy on top of an existing installation**, with the
-update procedure of `docs/deploy-ubuntu.md` § 10 (backup, `git pull`, `uv sync`, restart).
+assignments, wishlists and claims that cannot be recreated, and people hold emails whose links and
+images point to it. **Every change must be safe to deploy on top of an existing installation**,
+with the update procedure of `docs/deploy-ubuntu.md` § 10, and safe to roll back with the same
+section.
 
 ### Every feature ships with a migration plan
 
 Each pull request that changes behaviour includes a **Migration plan** section in its description
-(write "None needed" with the reason if so). It answers:
+(write "None needed" with the reason if so; the pull request template has the headings). It
+answers:
 
 1. **What existing deployments have that this change touches**: database rows and schema,
    `config.ini`, environment variables (`SECRET_KEY`, `SMTP_PASSWORD`, `SECRET_SANTA_CONFIG`),
-   CLI flags used in scripts, URLs present in emails already sent, active sessions.
-2. **How they are upgraded**: automatic (on startup) or a manual step. A manual step goes into
-   `docs/deploy-ubuntu.md` § 10 and the PR description.
+   CLI flags used in scripts, links and images in emails already sent, active sessions, Python
+   dependencies.
+2. **How they are upgraded**: automatic or a manual step. A manual step (including any new
+   `config.ini` key the operator should set) goes into `docs/deploy-ubuntu.md` § 10 and the PR
+   description.
 3. **Risks and rollback**: what happens if the migration fails halfway, and whether the previous
    version still runs on the migrated data. If it does not, say so: rollback is then "restore the
-   backup", which loses everything written since.
-4. **How it was tested**: against a database created by the current `main`, not only a fresh one.
+   pre-update backup", which loses everything written since.
+4. **How it was tested**: against a database that has real rows, created by the oldest version
+   that may still be deployed (at least the current `main`; ideally a copy of production), not only
+   a fresh one.
 
 ### Checklist of the usual traps
 
-- **Database schema.** `store.connect` runs at every CLI start and every gunicorn worker start,
-  possibly concurrently. Migrations there must be idempotent, run inside a transaction, and be
-  additive (new tables, nullable or defaulted columns). See the existing `ALTER TABLE` checks.
-  Anything else (renaming or dropping a column, changing a constraint, rewriting data) needs an
-  explicit, versioned migration: introduce `PRAGMA user_version` at the first such change rather
-  than piling up more `PRAGMA table_info` checks. Check existing data for values the new
-  constraint would reject before migrating.
+- **Database schema: when it runs.** Today `store.connect` creates and migrates the schema on
+  every connection: every web request (`web/deps.py`) and several times per CLI run. Any number of
+  connections can therefore try the same migration at once, and a slow or failing migration breaks
+  every request. Do not add migrations there; the first schema change after this rule moves them to
+  a single step run once before the app serves traffic (see `BACKLOG.md`, "Code quality").
+- **Database schema: how it runs.** Python's `sqlite3` does not open a transaction for DDL or
+  `PRAGMA`, and `executescript` commits first: `with conn:` does **not** make the existing
+  `ALTER TABLE` checks atomic, and two connections can both run the same `ALTER`. A migration must
+  take the write lock explicitly (`BEGIN IMMEDIATE`, with `isolation_level=None`), re-check the
+  schema version once it holds the lock, then apply all its steps and bump `PRAGMA user_version` in
+  that same transaction. Code must refuse to start on a `user_version` higher than the one it
+  knows, so a rollback fails loudly instead of misbehaving.
+- **SQLite `ALTER TABLE` limits.** `ADD COLUMN` cannot add a `PRIMARY KEY` or `UNIQUE` column, and
+  a `NOT NULL` column needs a non-NULL constant default: it works on an empty table and fails on
+  production's. Renaming, dropping or constraining a column means rebuilding the table (create,
+  copy, drop, rename, in one transaction). Check existing data for values a new constraint would
+  reject before migrating.
+- **Old code on the new schema.** Prefer changes the previous version tolerates (new tables,
+  nullable columns it never reads), so a code rollback alone works. When it cannot, the migration
+  plan says rollback means restoring the pre-update backup.
 - **Data fixes.** Normalising or merging existing rows (e.g. emails, people) must handle
   collisions with rows already there, and be previewable (a dry run) before being applied.
-- **Configuration.** A new `config.ini` key needs a default that keeps the current behaviour;
-  existing `/etc/secret-santa/config.ini` files will not have it. Renaming or removing a key must
-  keep accepting the old name, or fail at startup with a message saying what to change.
-- **URLs and emails.** Links in emails already sent (login links, draw pages) must keep working, or
-  redirect. Changing a route is a breaking change.
+- **Configuration.** A new `config.ini` key needs a default that keeps the current behaviour:
+  production copied `config.example.ini` once, at install, and never sees later additions. List new
+  keys in § 10 so the operator can set them. Renaming or removing a key must keep accepting the old
+  name, or fail at startup with a message saying what to change.
+- **Links and images in sent emails.** Login links, draw pages and the images emails load from
+  `/static/...` (logos, the header image whose path is stored with each draw and reused on resend)
+  are permanent URLs. Changing a route or moving a static file breaks emails already in people's
+  inboxes: keep the old path working or redirect it.
 - **Sessions.** Changing the session format, cookie name or `SECRET_KEY` handling signs everyone
   out; say so in the migration plan.
 - **CLI.** Flags are used in operators' notes and scripts: deprecate before removing, and document
-  the change in the README.
+  the change in the README. A CLI run started before an update keeps running the old code against
+  the database the new version migrates: § 10 forbids running the CLI during an update.
+- **Python and dependencies.** Production runs Ubuntu 24.04's Python 3.12 and installs with
+  `uv sync --locked`. Run the tests on 3.12 when a change could depend on the version, and commit
+  `uv.lock` with any dependency change (a stale lock makes the update fail halfway).
 - **Permissions.** The database and its WAL sidecars stay `0600`, owned by the service user; the CLI
   runs as that same user.
 
 ### Before merging
 
-Run the full test suite (`README.md` § Développement), and the upgrade path: copy a database made
-by the current `main`, start the new version on it, and check that existing draws, wishlists and
-logins still work.
+Run the full test suite (`README.md` § Développement), and the upgrade path: copy a database with
+real rows made by the current `main`, start the new version on it, and check that existing draws,
+wishlists, logins and the images of a resent email still work. If the plan claims the previous
+version can roll back without a restore, start `main` again on the migrated copy and check it too.
