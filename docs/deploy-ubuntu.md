@@ -342,15 +342,67 @@ The web app sees the draw immediately: no restart needed.
 
 ## 10. Updating
 
+Read the migration plan of every pull request merged since the deployed commit first: it
+lists manual steps and new `config.ini` keys, and says whether rolling back needs a restore.
+
+Do not run the CLI (section 9) during an update: a draw or resend started before it keeps
+running the old code against the database the new version may migrate.
+
+Take a separate pre-update backup. The daily backup overwrites one file per weekday, so a
+second run after a bad update on the same day would replace the good copy:
+
 ```sh
-sudo /etc/cron.daily/secret-santa-backup
-sudo -H -u santa git -C /opt/secret-santa/app pull --ff-only &&
-sudo -H -u santa uv sync --directory /opt/secret-santa/app --locked --no-dev --compile-bytecode &&
+APP=/opt/secret-santa/app
+STAMP=$(date +%Y%m%d-%H%M%S)
+PRE=/var/lib/secret-santa/backups/pre-update-$STAMP
+sudo install -d -o santa -g santa -m 700 $PRE
+sudo -u santa sqlite3 /var/lib/secret-santa/secret_santa.db ".backup '$PRE/secret_santa.db'"
+sudo cp -p /etc/secret-santa/config.ini $PRE/
+sudo cp -a $APP/secret_santa/web/static/img/private $PRE/ 2>/dev/null || true
+sudo -H -u santa git -C $APP rev-parse HEAD | sudo tee $PRE/commit
+```
+
+Then update:
+
+```sh
+sudo -H -u santa git -C $APP pull --ff-only &&
+sudo -H -u santa uv sync --directory $APP --locked --no-dev --compile-bytecode &&
 sudo systemctl restart secret-santa
 ```
 
 The restart refuses connections for a second or two (nginx answers 502). A login
 email being sent at that exact moment can be lost; the person only has to ask again.
+
+Check the deployment (section 8) and `journalctl -u secret-santa -n 50`.
+
+### Rolling back
+
+In a new shell, set `APP` again and `PRE` to the `pre-update-*` directory of the update.
+If the migration plans say the previous version runs on the migrated database, going back
+to the previous commit is enough:
+
+```sh
+sudo -H -u santa git -C $APP checkout $(cat $PRE/commit) &&
+sudo -H -u santa uv sync --directory $APP --locked --no-dev --compile-bytecode &&
+sudo systemctl restart secret-santa
+```
+
+Otherwise, also restore the pre-update database (everything written since the update is
+lost), after stopping the service:
+
+```sh
+sudo systemctl stop secret-santa
+sudo -H -u santa git -C $APP checkout $(cat $PRE/commit)
+sudo -H -u santa uv sync --directory $APP --locked --no-dev --compile-bytecode
+sudo rm -f /var/lib/secret-santa/secret_santa.db-wal /var/lib/secret-santa/secret_santa.db-shm
+sudo install -o santa -g santa -m 600 $PRE/secret_santa.db /var/lib/secret-santa/secret_santa.db
+sudo install -o root -g santa -m 640 $PRE/config.ini /etc/secret-santa/config.ini
+sudo systemctl start secret-santa
+```
+
+The checkout leaves the clone on a detached HEAD: once the fix is merged, go back with
+`sudo -H -u santa git -C $APP checkout main` before the next update. Delete old
+`pre-update-*` directories once the update has proven itself.
 
 ## Logs
 

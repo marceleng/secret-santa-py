@@ -41,6 +41,9 @@ Changement incompatible : `--draw-file` / `draw.json` (et l'ancien `--logfile`) 
 
 ## Développement
 
+**The service is live**: every change must upgrade existing deployments safely and every feature
+ships with a migration plan. Read [CONTRIBUTING.md](CONTRIBUTING.md) before starting.
+
 Run the web app locally (plain http, so cookies must not be `Secure`):
 
 ```sh
