@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sqlite3
 import threading
 import time
 from html import unescape
@@ -674,6 +675,26 @@ def test_create_app_requires_secret_key(db: Path, monkeypatch: pytest.MonkeyPatc
         create_app(make_config(db))
     monkeypatch.setenv("SECRET_KEY", "from-env")
     assert create_app(make_config(db)).secret_key == "from-env"
+
+
+def test_create_app_migrates_the_database_at_startup(tmp_path: Path) -> None:
+    path = tmp_path / "fresh.db"
+    create_app(make_config(path), secret_key="k")
+    raw = sqlite3.connect(path)
+    try:
+        assert raw.execute("PRAGMA user_version").fetchone()[0] == store.SCHEMA_VERSION
+    finally:
+        raw.close()
+
+
+def test_create_app_refuses_a_database_from_a_newer_version(tmp_path: Path) -> None:
+    path = tmp_path / "newer.db"
+    store.connect(str(path)).close()
+    raw = sqlite3.connect(path)
+    raw.execute(f"PRAGMA user_version = {store.SCHEMA_VERSION + 1}")
+    raw.close()
+    with pytest.raises(store.SchemaTooNewError):
+        create_app(make_config(path), secret_key="k")
 
 
 # --- access ----------------------------------------------------------------------------------

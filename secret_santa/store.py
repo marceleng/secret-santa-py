@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -17,31 +17,31 @@ from secret_santa.secret_santa.player import Player
 
 log = logging.getLogger(__name__)
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS person (
+_SCHEMA_V1 = (
+    """CREATE TABLE IF NOT EXISTS person (
     id INTEGER PRIMARY KEY,
     email TEXT NOT NULL UNIQUE COLLATE NOCASE,
     name TEXT NOT NULL,
     session_epoch INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS draw (
+)""",
+    """CREATE TABLE IF NOT EXISTS draw (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
     created_at TEXT NOT NULL,
     header_image TEXT
-);
-CREATE TABLE IF NOT EXISTS participant (
+)""",
+    """CREATE TABLE IF NOT EXISTS participant (
     draw_id INTEGER NOT NULL REFERENCES draw(id),
     person_id INTEGER NOT NULL REFERENCES person(id),
     PRIMARY KEY (draw_id, person_id)
-);
-CREATE TABLE IF NOT EXISTS assignment (
+)""",
+    """CREATE TABLE IF NOT EXISTS assignment (
     draw_id INTEGER NOT NULL REFERENCES draw(id),
     santa_id INTEGER NOT NULL REFERENCES person(id),
     recipient_id INTEGER NOT NULL REFERENCES person(id),
     PRIMARY KEY (draw_id, santa_id, recipient_id)
-);
-CREATE TABLE IF NOT EXISTS item (
+)""",
+    """CREATE TABLE IF NOT EXISTS item (
     id INTEGER PRIMARY KEY,
     draw_id INTEGER NOT NULL REFERENCES draw(id),
     owner_id INTEGER NOT NULL REFERENCES person(id),
@@ -50,26 +50,61 @@ CREATE TABLE IF NOT EXISTS item (
     note TEXT,
     created_at TEXT NOT NULL,
     deleted_at TEXT
-);
-CREATE INDEX IF NOT EXISTS item_draw_owner ON item(draw_id, owner_id);
-CREATE TABLE IF NOT EXISTS claim (
+)""",
+    "CREATE INDEX IF NOT EXISTS item_draw_owner ON item(draw_id, owner_id)",
+    """CREATE TABLE IF NOT EXISTS claim (
     item_id INTEGER PRIMARY KEY REFERENCES item(id),
     claimer_id INTEGER NOT NULL REFERENCES person(id),
     created_at TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS login_token (
+)""",
+    """CREATE TABLE IF NOT EXISTS login_token (
     token_hash TEXT PRIMARY KEY,
     person_id INTEGER NOT NULL REFERENCES person(id),
     created_at TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     used_at TEXT
-);
-"""
+)""",
+)
+
+
+def _add_column_if_missing(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
+    columns = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+    if column not in columns:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+
+def _migrate_0_to_1(conn: sqlite3.Connection) -> None:
+    """Version 1 is the schema as it was before versioning existed.
+
+    Production databases were created by older code and have `user_version` 0, with or without
+    the two columns added since; an empty database gets everything from the CREATEs.
+    """
+    for statement in _SCHEMA_V1:
+        conn.execute(statement)
+    # Databases created before session epochs existed.
+    _add_column_if_missing(conn, "person", "session_epoch", "INTEGER NOT NULL DEFAULT 0")
+    # Databases created before the header image was saved with the draw.
+    _add_column_if_missing(conn, "draw", "header_image", "TEXT")
+
+
+# One entry per schema version: entry i upgrades a database from version i to i + 1, and
+# SCHEMA_VERSION follows the length. Rules:
+# - every step runs inside the single transaction opened by `migrate`: no `executescript`,
+#   no COMMIT, one statement per `execute`;
+# - write steps for SQLite's ALTER TABLE limits (see CONTRIBUTING.md): rebuild the table to
+#   rename, drop or constrain a column, and check existing data first;
+# - never edit a step once it has been released: add a new entry instead.
+MIGRATIONS: list[Callable[[sqlite3.Connection], None]] = [_migrate_0_to_1]
+SCHEMA_VERSION = len(MIGRATIONS)
 
 
 # SQLite INTEGER is a signed 64-bit value: anything above cannot be an id, and binding it
 # raises OverflowError.
 MAX_ID = 2**63 - 1
+
+
+class SchemaTooNewError(Exception):
+    """The database was migrated by a newer version of the code than the one running."""
 
 
 class DuplicateDrawError(Exception):
@@ -163,22 +198,63 @@ def _restrict_permissions(path: str) -> None:
             log.warning("cannot restrict permissions of %s: %s", candidate, exc)
 
 
+def _user_version(conn: sqlite3.Connection) -> int:
+    return int(conn.execute("PRAGMA user_version").fetchone()[0])
+
+
+def _refuse_newer(found: int) -> None:
+    if found > SCHEMA_VERSION:
+        raise SchemaTooNewError(
+            f"the database is at schema version {found} but this code only knows version "
+            f"{SCHEMA_VERSION}: upgrade the code or restore the pre-update backup "
+            "(docs/deploy-ubuntu.md, section 10)"
+        )
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    """Bring the database to `SCHEMA_VERSION`, once, however many connections race for it.
+
+    The common case (already up to date) is a single pragma read: no write, no lock. Otherwise
+    the migration takes the write lock with BEGIN IMMEDIATE (other connections wait for it,
+    up to the connection's busy timeout), re-reads the version under the lock because another
+    process may have migrated meanwhile, and applies the pending steps and the new version in
+    one transaction. SQLite DDL and `PRAGMA user_version` are transactional, so a failure leaves
+    the database at its old version. The connection's isolation level is restored afterwards.
+    """
+    version = _user_version(conn)
+    _refuse_newer(version)
+    if version == SCHEMA_VERSION:
+        return
+    previous = conn.isolation_level
+    conn.isolation_level = None  # sqlite3 must not open or commit transactions on its own
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            version = _user_version(conn)
+            _refuse_newer(version)
+            for step in MIGRATIONS[version:SCHEMA_VERSION]:
+                step(conn)
+            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            conn.execute("COMMIT")
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.isolation_level = previous
+
+
 def connect(path: str) -> sqlite3.Connection:
     _restrict_permissions(path)
-    conn = sqlite3.connect(path)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA journal_mode=WAL")
-    with conn:
-        conn.executescript(SCHEMA)
-        # Databases created before session epochs existed.
-        columns = {r["name"] for r in conn.execute("PRAGMA table_info(person)")}
-        if "session_epoch" not in columns:
-            conn.execute("ALTER TABLE person ADD COLUMN session_epoch INTEGER NOT NULL DEFAULT 0")
-        # Databases created before the header image was saved with the draw.
-        columns = {r["name"] for r in conn.execute("PRAGMA table_info(draw)")}
-        if "header_image" not in columns:
-            conn.execute("ALTER TABLE draw ADD COLUMN header_image TEXT")
+    conn = sqlite3.connect(path)  # default busy timeout: 5 s
+    try:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("PRAGMA journal_mode=WAL")
+        migrate(conn)
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 

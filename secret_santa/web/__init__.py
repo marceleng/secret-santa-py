@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask
 
-from secret_santa import wishlist
+from secret_santa import store, wishlist
 from secret_santa.config import AppConfig, load_config
 from secret_santa.emails import join_names
 from secret_santa.web.deps import Runtime, close_db
@@ -37,6 +37,10 @@ def create_app(
     key = secret_key or os.environ.get(SECRET_KEY_ENV)
     if not key:
         raise RuntimeError(f"{SECRET_KEY_ENV} must be set: refusing to start without it")
+
+    # Migrate the schema once, before serving: a database from a newer version or a failing
+    # migration stops the worker here instead of failing every request.
+    store.connect(config.web.db).close()
 
     from secret_santa.web.routes import IdConverter, bp, safe_url
 
