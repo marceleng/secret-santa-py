@@ -39,10 +39,6 @@ Open items from the reviews of `web-interface` (external review of c5bef27 and F
 - [ ] **Make "Mes réservations" actionable:** link each reservation to the item (and its URL) and offer "Annuler" there. `templates/partials/my_claims.html:12`.
 - [ ] **Explain the resend cooldown:** the "Renvoyer" button stays enabled during the 60 s cooldown and pressing it shows the same success page. Give neutral timing feedback, identical for known and unknown addresses. `templates/login_sent.html:14`, `auth.py:42`.
 
-## Code quality
-
-- [ ] **Move schema creation/migration out of the per-request connection.** `web/deps.py:32`, `store.py:137`. Run a versioned migration once at startup (or via a CLI command) before workers serve traffic.
-
 ## Testing gaps
 
 - [ ] The axe gate only fails on serious/critical violations; the reflow bug above slipped past it. Add a document-width check at 320 px on every screen.

@@ -387,6 +387,9 @@ sudo -H -u santa uv sync --directory $APP --locked --no-dev --compile-bytecode &
 sudo systemctl restart secret-santa
 ```
 
+The database records its schema version, and the code refuses to start (web app and CLI)
+on a database migrated by a newer version: then a code rollback is not enough.
+
 Otherwise, also restore the pre-update database (everything written since the update is
 lost), after stopping the service:
 

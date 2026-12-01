@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import threading
 from pathlib import Path
 from unittest.mock import patch
 
@@ -254,3 +255,224 @@ def test_connect_adds_header_image_to_an_existing_draw_table(tmp_path: Path) -> 
         store.connect(path).close()  # idempotent
     finally:
         conn.close()
+
+
+# --- schema versioning ------------------------------------------------------------------------
+
+# The schema as created by the code before versioning existed, without the two columns added
+# since (person.session_epoch, draw.header_image), filled with a few rows.
+LEGACY_SCHEMA = """
+CREATE TABLE person (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name TEXT NOT NULL{epoch});
+CREATE TABLE draw (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL{header});
+CREATE TABLE participant (draw_id INTEGER NOT NULL REFERENCES draw(id),
+    person_id INTEGER NOT NULL REFERENCES person(id), PRIMARY KEY (draw_id, person_id));
+CREATE TABLE assignment (draw_id INTEGER NOT NULL REFERENCES draw(id),
+    santa_id INTEGER NOT NULL REFERENCES person(id),
+    recipient_id INTEGER NOT NULL REFERENCES person(id),
+    PRIMARY KEY (draw_id, santa_id, recipient_id));
+CREATE TABLE item (id INTEGER PRIMARY KEY, draw_id INTEGER NOT NULL REFERENCES draw(id),
+    owner_id INTEGER NOT NULL REFERENCES person(id), title TEXT NOT NULL, url TEXT, note TEXT,
+    created_at TEXT NOT NULL, deleted_at TEXT);
+CREATE INDEX item_draw_owner ON item(draw_id, owner_id);
+CREATE TABLE claim (item_id INTEGER PRIMARY KEY REFERENCES item(id),
+    claimer_id INTEGER NOT NULL REFERENCES person(id), created_at TEXT NOT NULL);
+CREATE TABLE login_token (token_hash TEXT PRIMARY KEY,
+    person_id INTEGER NOT NULL REFERENCES person(id), created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL, used_at TEXT);
+INSERT INTO person (email, name) VALUES ('a@example.com', 'Alice'), ('b@example.com', 'Bob');
+INSERT INTO draw (name, created_at) VALUES ('Old', '2025-12-01T10:00:00+00:00');
+INSERT INTO participant VALUES (1, 1), (1, 2);
+INSERT INTO assignment VALUES (1, 1, 2), (1, 2, 1);
+INSERT INTO item (draw_id, owner_id, title, created_at)
+    VALUES (1, 2, 'Book', '2025-12-02T10:00:00+00:00');
+INSERT INTO claim VALUES (1, 1, '2025-12-03T10:00:00+00:00');
+"""
+
+TABLES = {"person", "draw", "participant", "assignment", "item", "claim", "login_token"}
+
+
+def make_legacy_db(path: Path, *, with_columns: bool = False) -> str:
+    """A database as left by the code before versioning (`user_version` 0)."""
+    db = sqlite3.connect(path)
+    db.executescript(
+        LEGACY_SCHEMA.format(
+            epoch=", session_epoch INTEGER NOT NULL DEFAULT 0" if with_columns else "",
+            header=", header_image TEXT" if with_columns else "",
+        )
+    )
+    # Production databases are already in WAL mode. Switching to it does not wait for the busy
+    # timeout, which would make the concurrency test flaky on a rollback-journal file.
+    db.execute("PRAGMA journal_mode=WAL")
+    db.close()
+    return str(path)
+
+
+def user_version(conn: sqlite3.Connection) -> int:
+    return int(conn.execute("PRAGMA user_version").fetchone()[0])
+
+
+def column_names(conn: sqlite3.Connection, table: str) -> list[str]:
+    return [r[1] for r in conn.execute(f"PRAGMA table_info({table})")]
+
+
+def table_names(conn: sqlite3.Connection) -> set[str]:
+    rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+    return {r[0] for r in rows}
+
+
+def test_fresh_database_is_at_the_current_version(conn: sqlite3.Connection) -> None:
+    assert store.SCHEMA_VERSION == 1
+    assert user_version(conn) == store.SCHEMA_VERSION
+    assert table_names(conn) == TABLES
+    assert column_names(conn, "person").count("session_epoch") == 1
+    assert column_names(conn, "draw").count("header_image") == 1
+    index = conn.execute("SELECT name FROM sqlite_master WHERE type = 'index'").fetchall()
+    assert "item_draw_owner" in {r[0] for r in index}
+
+
+def test_in_memory_database_is_migrated() -> None:
+    conn = store.connect(":memory:")
+    try:
+        assert user_version(conn) == store.SCHEMA_VERSION
+        assert table_names(conn) == TABLES
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("with_columns", [False, True])
+def test_legacy_database_is_upgraded_and_keeps_its_data(
+    tmp_path: Path, with_columns: bool
+) -> None:
+    path = make_legacy_db(tmp_path / "legacy.db", with_columns=with_columns)
+    conn = store.connect(path)
+    try:
+        assert user_version(conn) == store.SCHEMA_VERSION
+        assert column_names(conn, "person").count("session_epoch") == 1
+        assert column_names(conn, "draw").count("header_image") == 1
+        people = [(r["email"], r["session_epoch"]) for r in conn.execute("SELECT * FROM person")]
+        assert people == [("a@example.com", 0), ("b@example.com", 0)]
+        assert store.draw_header_image(conn, "Old") is None
+        assert (count(conn, "participant"), count(conn, "assignment")) == (2, 2)
+        assert (count(conn, "item"), count(conn, "claim")) == (1, 1)
+    finally:
+        conn.close()
+    store.connect(path).close()  # idempotent
+
+
+def test_concurrent_first_connections_migrate_once(tmp_path: Path) -> None:
+    """Workers (and CLI runs) can all be the first to open a database that needs upgrading."""
+    path = make_legacy_db(tmp_path / "legacy.db")
+    workers = 8
+    barrier = threading.Barrier(workers)
+    results: list[BaseException | None] = []
+
+    def open_it() -> None:
+        barrier.wait()
+        try:
+            store.connect(path).close()
+            results.append(None)
+        except BaseException as exc:  # reported by the assertion below
+            results.append(exc)
+
+    threads = [threading.Thread(target=open_it) for _ in range(workers)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert results == [None] * workers
+    check = store.connect(path)
+    try:
+        assert user_version(check) == store.SCHEMA_VERSION
+        assert column_names(check, "person").count("session_epoch") == 1
+        assert column_names(check, "draw").count("header_image") == 1
+        assert count(check, "person") == 2
+    finally:
+        check.close()
+
+
+def test_failing_migration_leaves_the_database_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = make_legacy_db(tmp_path / "legacy.db")
+
+    def broken(db: sqlite3.Connection) -> None:
+        db.execute("CREATE TABLE half_done (id INTEGER)")
+        db.execute("ALTER TABLE person ADD COLUMN nickname TEXT")
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(store, "MIGRATIONS", [broken])
+    with pytest.raises(RuntimeError, match="boom"):
+        store.connect(path)
+    monkeypatch.undo()
+
+    raw = sqlite3.connect(path)
+    try:
+        assert user_version(raw) == 0
+        assert "half_done" not in table_names(raw)
+        assert "nickname" not in column_names(raw, "person")
+        assert "session_epoch" not in column_names(raw, "person")
+        assert count(raw, "person") == 2
+    finally:
+        raw.close()
+    store.connect(path).close()  # the next start can still migrate
+
+
+def test_database_from_a_newer_version_is_refused(tmp_path: Path) -> None:
+    path = str(tmp_path / "newer.db")
+    store.connect(path).close()
+    raw = sqlite3.connect(path)
+    raw.execute(f"PRAGMA user_version = {store.SCHEMA_VERSION + 1}")
+    raw.close()
+    with pytest.raises(store.SchemaTooNewError, match=r"version 2.*version 1.*backup"):
+        store.connect(path)
+
+
+def test_newer_version_appearing_while_waiting_for_the_lock_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The version is read again once the write lock is held."""
+    path = make_legacy_db(tmp_path / "legacy.db")
+    reads = iter([0, store.SCHEMA_VERSION + 1])
+    monkeypatch.setattr(store, "_user_version", lambda _conn: next(reads))
+    with pytest.raises(store.SchemaTooNewError):
+        store.connect(path)
+    monkeypatch.undo()
+    raw = sqlite3.connect(path)
+    try:
+        assert user_version(raw) == 0
+        assert "session_epoch" not in column_names(raw, "person")
+    finally:
+        raw.close()
+
+
+def test_connect_does_not_write_to_an_up_to_date_database(tmp_path: Path) -> None:
+    path = str(tmp_path / "current.db")
+    store.connect(path).close()
+    # With another connection holding the write lock, a connect that wrote would wait for it
+    # (5 s) and fail; one that only reads the version goes through.
+    writer = sqlite3.connect(path, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    try:
+        conn = store.connect(path)
+        conn.close()
+    finally:
+        writer.execute("ROLLBACK")
+        writer.close()
+
+
+def test_connect_leaves_the_connection_in_legacy_transaction_mode(tmp_path: Path) -> None:
+    for path in (str(tmp_path / "fresh.db"), make_legacy_db(tmp_path / "legacy.db")):
+        conn = store.connect(path)
+        try:
+            assert conn.isolation_level == ""
+            assert not conn.in_transaction
+            before = count(conn, "person")
+            with pytest.raises(RuntimeError, match="stop"), conn:
+                conn.execute("INSERT INTO person (email, name) VALUES ('x@example.com', 'X')")
+                assert conn.in_transaction
+                raise RuntimeError("stop")
+            assert count(conn, "person") == before
+        finally:
+            conn.close()

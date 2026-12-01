@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from types import TracebackType
 import json
 import shlex
 import smtplib
@@ -341,9 +342,20 @@ def main(players: set[Player], incompatibilities: set[Incompatibility], giftNumb
         raise SystemExit(1)
 
 
+def _report_schema_too_new(kind: type[BaseException], exc: BaseException,
+                           tb: TracebackType | None) -> None:
+    """A database migrated by a newer version is an operator error, not a crash: no traceback."""
+    if isinstance(exc, store.SchemaTooNewError):
+        print(f"Error: {exc}", file=sys.stderr)
+    else:
+        sys.__excepthook__(kind, exc, tb)
+
+
 if __name__ == '__main__':
     # Imported here so that the tests can import this module without configobj.
     from secret_santa.config import ConfigError, load_config
+
+    sys.excepthook = _report_schema_too_new
 
     usage = "usage: %prog [options] input_file"
     parser = OptionParser(usage=usage)

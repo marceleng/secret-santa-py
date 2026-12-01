@@ -30,18 +30,22 @@ answers:
 
 ### Checklist of the usual traps
 
-- **Database schema: when it runs.** Today `store.connect` creates and migrates the schema on
-  every connection: every web request (`web/deps.py`) and several times per CLI run. Any number of
-  connections can therefore try the same migration at once, and a slow or failing migration breaks
-  every request. Do not add migrations there; the first schema change after this rule moves them to
-  a single step run once before the app serves traffic (see `BACKLOG.md`, "Code quality").
+- **Database schema: when it runs.** Schema changes are new entries in the `MIGRATIONS` list of
+  `secret_santa/store.py` (entry i upgrades version i to i + 1; `SCHEMA_VERSION` follows its
+  length). `store.migrate` applies the pending entries under `BEGIN IMMEDIATE`, first from
+  `create_app` at startup (a failing or too-new database stops the worker from booting), else
+  from the first connection that finds the database behind. Every other connection, i.e. every
+  web request and CLI call, only reads `PRAGMA user_version`: no write, no lock (once the
+  database is in WAL mode, which the first connection sets for good). Never edit an
+  entry once it has been released.
 - **Database schema: how it runs.** Python's `sqlite3` does not open a transaction for DDL or
-  `PRAGMA`, and `executescript` commits first: `with conn:` does **not** make the existing
-  `ALTER TABLE` checks atomic, and two connections can both run the same `ALTER`. A migration must
+  `PRAGMA`, and `executescript` commits first: `with conn:` does **not** make a
+  check-then-`ALTER TABLE` atomic, and two connections can both run the same `ALTER`. A migration must
   take the write lock explicitly (`BEGIN IMMEDIATE`, with `isolation_level=None`), re-check the
   schema version once it holds the lock, then apply all its steps and bump `PRAGMA user_version` in
   that same transaction. Code must refuse to start on a `user_version` higher than the one it
-  knows, so a rollback fails loudly instead of misbehaving.
+  knows, so a rollback fails loudly instead of misbehaving. `store.migrate` does all of this and
+  raises `SchemaTooNewError`: add an entry to `MIGRATIONS` rather than writing a new mechanism.
 - **SQLite `ALTER TABLE` limits.** `ADD COLUMN` cannot add a `PRIMARY KEY` or `UNIQUE` column, and
   a `NOT NULL` column needs a non-NULL constant default: it works on an empty table and fails on
   production's. Renaming, dropping or constraining a column means rebuilding the table (create,
